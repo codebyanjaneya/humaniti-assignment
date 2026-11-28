@@ -116,6 +116,8 @@ Both images were tested on arm64 only, under Colima. Pick a free host port if 80
 
 Values come from the process environment, or from `.env` in the project root (or `app/.env`) when not already set.
 
+**Render Secret File fallback.** If `/etc/secrets/.env` exists (a Render *Secret File* named `.env`), the app also reads **only** `ANTHROPIC_API_KEY` and `DEEPGRAM_API_KEY` from it. A **non-empty runtime environment variable always wins**; a variable that is defined but empty is replaced by the file's value. Other names in that file are ignored, and the local `.env` behaviour above is unchanged. Nothing from the file is ever printed or logged. For troubleshooting, `GET /api/health` includes a `secret_file` object with **booleans and key names only** (`present`, `readable`, `error`, `keys_found`, `used`), and the startup log prints the same names when a provider is missing.
+
 ## Tests
 
 ```bash
@@ -123,16 +125,17 @@ python tests/test_evaluate.py     # rubric, validation, citations, correction ca
 python tests/test_server.py       # API, job queue, cleanup, backend switch (stubbed)
 python tests/test_deepgram.py     # Deepgram conversion and errors (mocked HTTP; FFmpeg generates a tone)
 python tests/test_anthropic.py    # Anthropic provider and provider-aware configuration (stubbed client)
+python tests/test_envfile.py       # Render Secret File fallback (fake values only)
 cd frontend && npm run build      # strict TypeScript and the production bundle
 ```
 
-119 tests pass. They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
+136 tests pass. They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
 
 ## Testing status and limits
 
 | Area | Status |
 |---|---|
-| Automated tests (119) and frontend build | Pass locally |
+| Automated tests (136) and frontend build | Pass locally |
 | Browser runs in a **local Docker container** (synthetic 44-second video; local Whisper 11.1 s end to end, 816 MiB peak; Deepgram 10.1 s, 62 MiB peak) | Report rendered, timestamp seek worked, no temporary files left |
 | **Cloud-only image, earlier build** in a local container (synthetic 44-second video, in a browser) | Image **792 MB** (the full image is 2.17 GB); **peak memory 62 MiB**; no local Whisper present; report rendered, seek worked (0:00 to 27.08 s beside the cited excerpt), temporary files cleaned. The **first scoring attempt failed validation twice** (see below), and **Try scoring again** then succeeded: about 9.1 s for upload, transcription and the failed first attempt, plus about 7.7 s for the retry |
 | **Cloud-only image with Groq scoring** (narrow-claim prompt, correction prompt naming the offender), browser upload of the 44-second video | Report rendered (Excellent), seek worked (0:00 to 27.08 s beside the cited excerpt), peak memory 62 MiB, temporary files cleaned, no manual retry. **The first scoring attempt still failed validation** (an observation cited 7 segments; the cap is 4) and the **automatic correction call fixed it**: 2 model calls, 10.1 s from click to done. All 7 observations were supported by their excerpts |

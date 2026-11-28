@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles                         # noqa: E402
 import evaluate as E                                                # noqa: E402
 import transcribe as T                                              # noqa: E402
 import transcribe_deepgram as DG                                    # noqa: E402
-from envfile import load_env_file                                   # noqa: E402
+from envfile import load_env_file, secret_file_status               # noqa: E402
 from server.jobs import Busy, JobManager                            # noqa: E402
 
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "200"))   # configured limit; larger sizes are untested
@@ -96,8 +96,14 @@ def get_manager() -> JobManager:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_manager()
-    for provider, names in missing_config():            # fail clearly in the log; uploads are refused with a 503
+    miss = missing_config()
+    for provider, names in miss:                        # fail clearly in the log; uploads are refused with a 503
         logging.getLogger("review").error("cloud-only mode: %s is not configured; set %s", provider, ", ".join(names))
+    if miss:                                            # names and booleans only, never values or file contents
+        st = secret_file_status()
+        logging.getLogger("review").error(
+            "secret file diagnostics: present=%s readable=%s error=%s key names found=%s used=%s",
+            st["present"], st["readable"], st["error"], st["keys_found"] or "none", st["used"] or "none")
     yield
     if manager:
         manager.shutdown()
@@ -117,7 +123,7 @@ def health():
     return {"ok": True, "scoring_configured": scoring, "scorer": provider,
             "deepgram_enabled": deepgram_enabled(), "deepgram_configured": DG.configured(),
             "deepgram_available": dg_available, "max_upload_mb": MAX_UPLOAD_MB,
-            "cloud_only": cloud_only(), "ready": not miss, "missing": miss,
+            "cloud_only": cloud_only(), "ready": not miss, "missing": miss, "secret_file": secret_file_status(),
             "transcribers": ["deepgram"] if cloud_only() else (["whisper", "deepgram"] if dg_available else ["whisper"])}
 
 
