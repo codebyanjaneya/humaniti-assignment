@@ -2,13 +2,15 @@
 
 An app for the Humaniti AI build challenge. A reviewer uploads an online class recording and gets one rating (**Poor, Average, Good or Excellent**) with specific observations, each shown next to the exact transcript excerpt it relies on, with timestamp buttons that jump to that moment in a local preview.
 
-> **Status.** The app has been tested on **synthetic media only**, locally and in a local Docker container. It has **not** been validated on real classes or on the organiser's dataset. The rubric and rating thresholds are **provisional**. **There is no hosted URL yet**; hosting is being arranged, so hosted behaviour and limits are unverified (see [Testing status and limits](#testing-status-and-limits)).
+> **Live demo:** https://humaniti-assignment.onrender.com/ (Render Free; it spins down when idle, so the first request after a pause can be slow). The demo uses **Deepgram** for transcription and **Groq** (`openai/gpt-oss-120b`) for scoring.
+>
+> **Status.** Tested on **synthetic media only**: locally, in a local Docker container, and on the live demo. **Verified on the live demo: one 44-second synthetic recording** (valid report, timestamp seek works). The demo has **not** been tested with a 10-minute recording, because Groq's account limit (8,000 tokens per minute) is too tight for it. It has **not** been validated on real classes or on the organiser's dataset. The rubric and rating thresholds are **provisional** (see [Testing status and limits](#testing-status-and-limits)).
 
 ## What it does
 
 1. **Upload** a video or audio recording in the browser.
 2. **Transcribe** it. In the full image the default is local `faster-whisper` (model `small`) after FFmpeg audio extraction, and an optional cloud backend (Deepgram) is **off unless the server enables it**. The **cloud-only image** uses FFmpeg and Deepgram `nova-3` only, with no local model.
-3. **Assess** the transcript with one call to a scoring model against four provisional criteria. The cloud-only image uses **Anthropic `claude-sonnet-5-5`** by default (verified, see below); Groq is selectable with `SCORER=groq` and is the default outside that image.
+3. **Assess** the transcript with one call to a scoring model against four provisional criteria. The cloud-only image defaults to **Anthropic `claude-sonnet-5-5`** (verified locally, see below); Groq is selectable with `SCORER=groq` and is the default outside that image. **The live demo runs with `SCORER=groq`**, set in Render's environment, because Anthropic scoring on Render returned HTTP 401 for the stored key (cause not established; the same code and key work locally). Both providers stay in the codebase.
 4. **Report**: an overall rating, four criterion results, and evidence you can check.
 
 Processing runs as a bounded background job (one worker, two waiting slots); the page polls its status and shows the real stages: uploading, transcribing, assessing.
@@ -129,13 +131,13 @@ python tests/test_envfile.py       # Render Secret File fallback (fake values on
 cd frontend && npm run build      # strict TypeScript and the production bundle
 ```
 
-136 tests pass. They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
+145 tests pass. They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
 
 ## Testing status and limits
 
 | Area | Status |
 |---|---|
-| Automated tests (136) and frontend build | Pass locally |
+| Automated tests (145) and frontend build | Pass locally |
 | Browser runs in a **local Docker container** (synthetic 44-second video; local Whisper 11.1 s end to end, 816 MiB peak; Deepgram 10.1 s, 62 MiB peak) | Report rendered, timestamp seek worked, no temporary files left |
 | **Cloud-only image, earlier build** in a local container (synthetic 44-second video, in a browser) | Image **792 MB** (the full image is 2.17 GB); **peak memory 62 MiB**; no local Whisper present; report rendered, seek worked (0:00 to 27.08 s beside the cited excerpt), temporary files cleaned. The **first scoring attempt failed validation twice** (see below), and **Try scoring again** then succeeded: about 9.1 s for upload, transcription and the failed first attempt, plus about 7.7 s for the retry |
 | **Cloud-only image with Groq scoring** (narrow-claim prompt, correction prompt naming the offender), browser upload of the 44-second video | Report rendered (Excellent), seek worked (0:00 to 27.08 s beside the cited excerpt), peak memory 62 MiB, temporary files cleaned, no manual retry. **The first scoring attempt still failed validation** (an observation cited 7 segments; the cap is 4) and the **automatic correction call fixed it**: 2 model calls, 10.1 s from click to done. All 7 observations were supported by their excerpts |
@@ -147,7 +149,10 @@ cd frontend && npm run build      # strict TypeScript and the production bundle
 | Largest upload through the web page | **5.0 MB**, the 10-minute synthetic recording, which produced a valid report with Anthropic scoring (it could not be scored with Groq) |
 | Longest recording scored | **10 minutes 20 seconds (619.7 s)**, synthetic (the same 44-second lesson repeated 14 times, which the model noticed and reported). **Hour-long recordings are untested.** |
 | Upload limit | **200 MB is the configured limit.** It has not been tested at that size, and **hosting limits are unverified** |
-| Hosted deployment | **Not available yet.** No live URL; hosted upload, timeouts and memory are unverified |
+| **Live demo (Render Free, commit `ab29dc9`), Deepgram + Groq `openai/gpt-oss-120b`**, browser upload of the **44-second** synthetic clip | **Valid report on the first attempt** (one model call, no correction): Excellent, mean 3.00, Deepgram 3.5 s plus scoring 3.6 s, **9.3 s** from click to done; 1,726 input and 1,160 output tokens. Timestamp seek checked on three buttons (6.76 s, 37.22 s, 20.39 s, each beside its excerpt); seek is by video position only, not by listening. The report carried two warnings that notes use the word "learner" although the transcript has no speaker labels |
+| Live demo, **10-minute** upload | **Not run.** Groq's 8,000 tokens-per-minute limit is too tight (see known issue 2). **Longest verified hosted recording: 44 seconds** |
+| Live demo with **Anthropic** scoring | **Failed: HTTP 401 on every attempt** (key from a Render Secret File); the same code with the same key works locally. Cause unestablished |
+| Live demo limits (timeouts, memory, the 200 MB limit, cold start timing) | **Unverified** |
 | Real classes or the organiser dataset | **Not validated** |
 | Listening to a cited moment | Not done yet (seek was checked by video position and excerpt only) |
 
