@@ -174,5 +174,61 @@ class Backends(Base):
                 self.assertEqual((j.json()["deepgram_enabled"], j.json()["deepgram_available"]), (enabled, avail))
         finally: [p.stop() for p in ps]
 
+import contextlib, subprocess
+
+class CloudOnly(Base):
+    FULL = {"CLOUD_ONLY": "true", "DEEPGRAM_API_KEY": "dg_SECRET_VALUE", "GROQ_API_KEY": "gsk_SECRET_VALUE", "GROQ_MODEL": "m"}
+
+    @contextlib.contextmanager
+    def cfg(self, env):
+        ps = [unittest.mock.patch(n) for n in ("server.main.load_env_file", "transcribe_deepgram.load_env_file", "evaluate.load_env_file")]
+        [p.start() for p in ps]
+        try:
+            with unittest.mock.patch.dict(os.environ, env, clear=True): yield
+        finally: [p.stop() for p in ps]
+
+    def test_default_transcriber_is_deepgram_and_ui_options_say_so(self):
+        with self.cfg(self.FULL):
+            r = self.post(); h = self.c.get("/api/health").json()
+        self.assertEqual(r.status_code, 202); wait(self.c, r.json()["id"]); self.assertEqual(self.backends, ["deepgram"])
+        self.assertEqual((h["cloud_only"], h["ready"], h["missing"], h["transcribers"]), (True, True, [], ["deepgram"]))
+    def test_deepgram_enabled_without_the_enable_flag_in_cloud_only(self):
+        with self.cfg(self.FULL): r = self.post(transcriber="deepgram")
+        self.assertEqual(r.status_code, 202)
+    def test_local_transcription_refused_before_saving(self):
+        with self.cfg(self.FULL): r = self.post(transcriber="whisper")
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (400, "transcriber_not_available"))
+        self.assertEqual(self.leftover(), []); self.assertEqual(self.backends, [])
+    def test_each_missing_provider_fails_clearly_without_saving(self):
+        cases = {"DEEPGRAM_API_KEY": "Deepgram", "GROQ_API_KEY": "Groq", "GROQ_MODEL": "Groq"}
+        for drop, provider in cases.items():
+            with self.cfg({k: v for k, v in self.FULL.items() if k != drop}): r = self.post()
+            e = r.json()["error"]
+            self.assertEqual((r.status_code, e["code"]), (503, "service_not_configured"), drop)
+            self.assertIn(provider, e["message"]); self.assertNotIn("SECRET", e["message"]); self.assertNotIn(drop, e["message"])
+        self.assertEqual(self.leftover(), []); self.assertEqual(self.backends, [])
+    def test_both_providers_missing_names_both(self):
+        with self.cfg({"CLOUD_ONLY": "true"}): r = self.post()
+        m = r.json()["error"]["message"]; self.assertIn("Deepgram", m); self.assertIn("Groq", m); self.assertIn(" are not configured", m)
+    def test_health_reports_what_is_missing_without_secrets(self):
+        with self.cfg({"CLOUD_ONLY": "true", "DEEPGRAM_API_KEY": "dg_SECRET_VALUE"}): j = self.c.get("/api/health")
+        h = j.json(); self.assertEqual((h["ready"], h["missing"]), (False, ["scoring (Groq)"])); self.assertNotIn("SECRET", j.text)
+    def test_normal_mode_unaffected_by_missing_keys(self):
+        with self.cfg({}): r = self.post()
+        self.assertEqual(r.status_code, 202)                              # local mode still works; scoring errors surface later
+    def test_dispatcher_never_calls_local_whisper_in_cloud_only(self):
+        with self.cfg(self.FULL), unittest.mock.patch("transcribe.transcribe", side_effect=AssertionError("local called")), \
+             unittest.mock.patch("transcribe_deepgram.transcribe_deepgram", return_value=dict(TR)) as dg:
+            with self.assertRaises(T.TranscriptionError) as cm: M._transcribe(Path("x.mp4"), "whisper")
+            self.assertEqual(cm.exception.code, "transcriber_not_available")
+            self.assertEqual(M._transcribe(Path("x.mp4"), "deepgram"), TR); dg.assert_called_once()
+    def test_server_imports_and_runs_without_faster_whisper_installed(self):
+        code = ("import sys; sys.modules['faster_whisper'] = None; sys.modules['ctranslate2'] = None; sys.modules['av'] = None; "
+                f"sys.path.insert(0, {str(ROOT)!r}); import server.main as m; "
+                "assert 'faster_whisper' not in [k for k, v in sys.modules.items() if v is not None]; print('ok')")
+        out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, "ok"), out.stderr[-300:])
+
+
 import unittest.mock
 if __name__ == "__main__": unittest.main(verbosity=2)

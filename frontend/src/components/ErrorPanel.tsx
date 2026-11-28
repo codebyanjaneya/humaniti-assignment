@@ -24,6 +24,8 @@ const TITLES: Record<string, string> = {
   transcriber_auth_failed: "Cloud transcription is not available",
   transcriber_not_configured: "Cloud transcription is not set up",
   invalid_transcriber: "Unknown transcription option",
+  service_not_configured: "This server is not fully set up",
+  transcriber_not_available: "Local transcription is not available",
   internal_error: "Something went wrong",
 };
 

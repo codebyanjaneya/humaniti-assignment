@@ -87,6 +87,10 @@ export interface Health {
   deepgram_configured: boolean;
   deepgram_available: boolean;
   max_upload_mb: number;
+  cloud_only: boolean;
+  ready: boolean;
+  missing: string[];
+  transcribers: string[];
 }
 
 export async function getHealth(): Promise<Health | null> {

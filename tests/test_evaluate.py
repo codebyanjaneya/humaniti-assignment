@@ -155,7 +155,7 @@ class Grounding(unittest.TestCase):
         self.assertIn("silence gap alone never counts", a3); self.assertNotIn("time left", a3)
     def test_prompt_states_grounding_rules(self):
         p = E.build_prompt(TR)[0]["content"]
-        for phrase in ("ONE material claim", "transcript_wide", "NO speaker labels", "Silence is context only"):
+        for phrase in ("ONE narrow claim", "transcript_wide", "NO speaker labels", "Silence is context only"):
             self.assertIn(phrase, p)
 
 class StructureEvidence(unittest.TestCase):
@@ -294,6 +294,62 @@ class Reliability(unittest.TestCase):
         self.assertIn("clear opening (or closure) with vague or thin development", a[1])
         self.assertIn("meaningful progression through ideas, examples or activities", a[2])
         self.assertEqual(R.RATING_BANDS, [(1.00, "Poor"), (1.75, "Average"), (2.50, "Good"), (float("inf"), "Excellent")])
+
+class Entry19Replay(unittest.TestCase):
+    """Entry 19's raw failing responses were NOT saved (the server does not persist model output). These are
+    RECONSTRUCTIONS that reproduce the exact validator messages recorded then:
+      1st attempt: 'List should have at most 4 items after validation, not 7 (observations.1.segment_ids)'
+      2nd attempt: 'explanation_clarity: scored without a cited strength/concern observation'."""
+
+    def failure_seven_segments(self):
+        d = good(); d["observations"][1]["segment_ids"] = [f"seg-000{i}" for i in range(1, 8)]; return d
+    def failure_unsupported_criterion(self):
+        d = good(); d["observations"] = [o for o in d["observations"] if o["criterion"] != "explanation_clarity"]; return d
+    def correction_text(self, m): return m.calls[1][0][-1]["content"]
+
+    def test_failure_1_correction_names_the_observation_and_succeeds(self):
+        m = Seq(self.failure_seven_segments(), good()); rep = E.evaluate(TR, call_model=m)
+        self.assertTrue(rep["scoring"]["corrected"]); self.assertEqual(len(m.calls), 2)
+        self.assertIn("at most 4 items", rep["scoring"]["first_error"]["message"])
+        c = self.correction_text(m)
+        for phrase in ("observation #2", "practice_and_checks", "cites 7 segment(s)", "segment_ids", "COMPLETE corrected JSON report",
+                       "ALL observations", "at most 4", "one narrow claim"):
+            self.assertIn(phrase, c)
+    def test_failure_2_correction_names_the_unsupported_criterion_and_succeeds(self):
+        m = Seq(self.failure_unsupported_criterion(), good()); rep = E.evaluate(TR, call_model=m)
+        self.assertTrue(rep["scoring"]["corrected"])
+        c = self.correction_text(m)
+        for phrase in ("criterion 'explanation_clarity'", "scored without a cited strength/concern observation", "its own supported observation"):
+            self.assertIn(phrase, c)
+    def test_both_failures_in_a_row_still_end_in_a_clear_retryable_error_after_two_calls(self):
+        m = Seq(self.failure_seven_segments(), self.failure_unsupported_criterion(), good())
+        with self.assertRaises(E.ReviewError) as cm: E.evaluate(TR, call_model=m)
+        e = cm.exception
+        self.assertEqual((e.code, e.retryable, len(m.calls)), ("scoring_failed_after_correction", True, 2))
+        self.assertIn("at most 4 items", e.details["first_error"]["message"])
+        self.assertIn("explanation_clarity", e.details["second_error"]["message"])
+    def test_unknown_citation_names_the_observation(self):
+        bad = good(); bad["observations"][2]["segment_ids"] = ["seg-9999"]
+        m = Seq(bad, good()); E.evaluate(TR, call_model=m)
+        c = self.correction_text(m); self.assertIn("observation #3", c); self.assertIn("responsiveness_feedback", c)
+    def test_criteria_entry_errors_name_the_criterion(self):
+        bad = good(); bad["criteria"][1]["score"] = 7
+        m = Seq(bad, good()); E.evaluate(TR, call_model=m)
+        self.assertIn("the entry for criterion 'practice_and_checks'", self.correction_text(m))
+    def test_correction_never_repeats_the_models_free_text(self):
+        bad = self.failure_seven_segments(); bad["observations"][1]["note"] = "SECRET_NOTE_TEXT"; bad["summary"] = "SECRET_SUMMARY"
+        m = Seq(bad, good()); E.evaluate(TR, call_model=m)
+        c = self.correction_text(m); self.assertNotIn("SECRET_NOTE_TEXT", c); self.assertNotIn("SECRET_SUMMARY", c)
+    def test_four_citation_cap_and_segments_are_unchanged(self):
+        d = good(); d["observations"][0]["segment_ids"] = [f"seg-000{i}" for i in range(1, 6)]
+        with self.assertRaises(E.ReviewError) as cm: E.evaluate(TR, call_model=Seq(d, d))
+        self.assertIn("at most 4", cm.exception.details["first_error"]["message"])
+        d["observations"][0]["segment_ids"] = [f"seg-000{i}" for i in range(1, 5)]; self.assertTrue(run(d)["ok"])   # 4 still accepted
+    def test_prompt_asks_for_narrow_claims_and_own_supported_observations(self):
+        p = E.build_prompt(TR)[0]["content"]
+        for phrase in ("ONE narrow claim", "cites ONLY the segments needed", "usually 1 or 2, never more than 4", "split it into",
+                       "EVERY scored criterion needs its OWN supported observation", "Do not rely on", "allowed transcript-wide finding"):
+            self.assertIn(phrase, p)
 
 class EnvLoader(unittest.TestCase):
     def test_loads_only_groq_names_without_overriding_and_prints_nothing(self):

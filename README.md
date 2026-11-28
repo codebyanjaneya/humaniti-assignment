@@ -7,8 +7,8 @@ An app for the Humaniti AI build challenge. A reviewer uploads an online class r
 ## What it does
 
 1. **Upload** a video or audio recording in the browser.
-2. **Transcribe** it. The default is local `faster-whisper` (model `small`) after FFmpeg audio extraction. An optional cloud backend (Deepgram) exists but is **off unless the server enables it**.
-3. **Assess** the transcript with one call to a Groq model against four provisional criteria.
+2. **Transcribe** it. In the full image the default is local `faster-whisper` (model `small`) after FFmpeg audio extraction, and an optional cloud backend (Deepgram) is **off unless the server enables it**. The **cloud-only image** uses FFmpeg and Deepgram `nova-3` only, with no local model.
+3. **Assess** the transcript with one call to a scoring model against four provisional criteria. The cloud-only image uses **Anthropic `claude-sonnet-5-5`** by default (verified, see below); Groq is selectable with `SCORER=groq` and is the default outside that image.
 4. **Report**: an overall rating, four criterion results, and evidence you can check.
 
 Processing runs as a bounded background job (one worker, two waiting slots); the page polls its status and shows the real stages: uploading, transcribing, assessing.
@@ -43,7 +43,7 @@ Four criteria, each scored **0–3** from observable anchors, or marked **insuff
 
 ## Reviewer workflow
 
-1. Open the page. Local transcription is selected by default. The cloud option is disabled unless the server enables it, and it carries a notice that the audio is sent to Deepgram.
+1. Open the page. In the full image local transcription is selected by default; the cloud option is disabled unless the server enables it, and it carries a notice that the audio is sent to Deepgram. In the cloud-only image there is no local option: the page states that the audio is sent to Deepgram, and if a provider is not configured it shows a banner and disables **Assess**.
 2. Choose a recording (the file name, size and the maximum size are shown) and press **Assess**. A local preview of the selected file appears; it is not sent anywhere except for the review.
 3. Watch the stages. The button and the transcription choice are disabled while a review runs.
 4. Read the **overall rating**, then each **criterion card**: score and what it means, the scoring model's reasoning, and each observation beside its **transcript excerpt**. Use the timestamp buttons to jump to the cited moment in the preview, and play it to check the audio.
@@ -53,7 +53,8 @@ Four criteria, each scored **0–3** from observable anchors, or marked **insuff
 ## Data handling
 
 - Recordings are deleted from the server as soon as transcription finishes, whether it succeeds or fails. Transcripts and reports are held **in memory only** and expire after 30 minutes.
-- With local transcription, audio never leaves the server. **Transcript text is sent to Groq** for scoring.
+- With local transcription (full image), audio never leaves the server. **Transcript text is sent to Groq** for scoring.
+- In the **cloud-only image the recording's audio is always sent to Deepgram**, and the transcript text to the scoring provider (Anthropic by default there; Groq with `SCORER=groq`).
 - Optional Deepgram transcription **sends the recording's audio to Deepgram**. It is off by default.
 - Do not commit recordings, transcripts or credentials. Organiser material must only be processed with services the organiser has permitted; that approval has **not** been confirmed, so only synthetic media has been used.
 
@@ -76,15 +77,26 @@ The first local transcription downloads the Whisper `small` model (about 460 MB)
 
 ## Run with Docker
 
+There are two images. Both serve the built UI and the API from one origin in **one process**, which is required because jobs and transcripts are held in memory (do not add `--workers`). Both run as a non-root user and contain no credentials; settings are passed at run time from an env file (`docker.env` is Git-ignored and never copied into an image).
+
+**Full image** (`Dockerfile`): local Whisper by default, with the optional cloud backend.
+
 ```bash
 docker build -t humaniti-review:prod .
-
-# docker.env holds the variable names below (it is Git-ignored and never copied into the image)
 docker run -d --name humaniti-review -p 127.0.0.1:8000:8000 \
   --env-file ./docker.env --memory 4g --cpus 4 humaniti-review:prod
 ```
 
-The image serves the built UI and the API from one origin in **one process**, which is required because jobs and transcripts are held in memory (do not add `--workers`). It runs as a non-root user with the Whisper model baked in, and contains no credentials. The Docker setup was tested on arm64 only, under Colima.
+**Cloud-only image** (`Dockerfile.cloud`): FFmpeg, then Deepgram `nova-3`, then Anthropic `claude-sonnet-5-5` by default (Groq with `SCORER=groq`). It does **not** contain `faster-whisper` or its model, so it is much smaller (808 MB against 2.17 GB). In this image the API refuses local transcription, the page hides the local option, and **uploads are refused with a clear 503 unless both providers are configured** (the message names the provider, never a secret, and the startup log names the missing variable).
+
+```bash
+docker build -f Dockerfile.cloud -t humaniti-review:cloud .
+docker run -d --name humaniti-review -p 127.0.0.1:8000:8000 \
+  --env-file ./docker.env --memory 2g humaniti-review:cloud
+# docker.env needs DEEPGRAM_API_KEY and ANTHROPIC_API_KEY (with SCORER=groq it needs GROQ_API_KEY instead; GROQ_MODEL defaults to openai/gpt-oss-120b)
+```
+
+Both images were tested on arm64 only, under Colima. Pick a free host port if 8000 is taken.
 
 ## Environment variables
 
@@ -96,6 +108,10 @@ The image serves the built UI and the API from one origin in **one process**, wh
 | `DEEPGRAM_API_KEY` | only if enabled | Key for Deepgram. |
 | `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE` | no | Defaults `nova-3` and `en`. |
 | `WHISPER_MODEL` | no | Local model size. Default `small`. |
+| `SCORER` | no | Scoring provider: `groq` (default) or `anthropic` (the default in `Dockerfile.cloud`). |
+| `ANTHROPIC_API_KEY` | only if `SCORER=anthropic` | Key for Anthropic scoring. Server-side only. |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_MAX_OUTPUT_TOKENS`, `ANTHROPIC_EFFORT` | no | Defaults `claude-opus-5-5` (the cloud image sets `claude-sonnet-5-5`), `16000` (an explicit output-token budget sent on every call) and `medium`. |
+| `CLOUD_ONLY` | no | `true` makes the server Deepgram + a cloud scorer only (set in `Dockerfile.cloud`). Local transcription is refused, and uploads get a 503 if either provider is unconfigured. |
 | `MAX_UPLOAD_MB` | no | Upload limit. **Configured at 200 MB** (the Docker image sets it, and it is the code default). |
 
 Values come from the process environment, or from `.env` in the project root (or `app/.env`) when not already set.
@@ -106,23 +122,37 @@ Values come from the process environment, or from `.env` in the project root (or
 python tests/test_evaluate.py     # rubric, validation, citations, correction call, deadline
 python tests/test_server.py       # API, job queue, cleanup, backend switch (stubbed)
 python tests/test_deepgram.py     # Deepgram conversion and errors (mocked HTTP; FFmpeg generates a tone)
+python tests/test_anthropic.py    # Anthropic provider and provider-aware configuration (stubbed client)
 cd frontend && npm run build      # strict TypeScript and the production bundle
 ```
 
-85 tests pass. They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
+119 tests pass. They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
 
 ## Testing status and limits
 
 | Area | Status |
 |---|---|
-| Automated tests (85) and frontend build | Pass locally |
+| Automated tests (119) and frontend build | Pass locally |
 | Browser runs in a **local Docker container** (synthetic 44-second video; local Whisper 11.1 s end to end, 816 MiB peak; Deepgram 10.1 s, 62 MiB peak) | Report rendered, timestamp seek worked, no temporary files left |
-| Largest upload through the web page | **369 KB** |
-| Largest file processed in testing | **about 5 MB**, a 10-minute synthetic recording transcribed inside the container (134.5 s, 1,306 MiB peak); it was **not** uploaded through the page |
+| **Cloud-only image, earlier build** in a local container (synthetic 44-second video, in a browser) | Image **792 MB** (the full image is 2.17 GB); **peak memory 62 MiB**; no local Whisper present; report rendered, seek worked (0:00 to 27.08 s beside the cited excerpt), temporary files cleaned. The **first scoring attempt failed validation twice** (see below), and **Try scoring again** then succeeded: about 9.1 s for upload, transcription and the failed first attempt, plus about 7.7 s for the retry |
+| **Cloud-only image with Groq scoring** (narrow-claim prompt, correction prompt naming the offender), browser upload of the 44-second video | Report rendered (Excellent), seek worked (0:00 to 27.08 s beside the cited excerpt), peak memory 62 MiB, temporary files cleaned, no manual retry. **The first scoring attempt still failed validation** (an observation cited 7 segments; the cap is 4) and the **automatic correction call fixed it**: 2 model calls, 10.1 s from click to done. All 7 observations were supported by their excerpts |
+| Same Groq build, browser upload of the **10-minute synthetic recording** (5.0 MB) | Deepgram transcribed it (about 20 s) but **scoring failed: HTTP 429 from Groq, a tokens-per-minute rate limit** (this account's tier allows 8,000 tokens per minute for the model). A retry failed identically, so it is not transient. No report was produced. Peak memory 86 MiB, temporary files cleaned |
+| **Anthropic scoring** (`claude-sonnet-5-5`), replay of a saved 10-minute (619.7 s, 124-segment) synthetic transcript | **Valid report on the first attempt, no correction**: 6,215 input and 1,126 output tokens (budget 16,000), 8.2 s, Excellent. All 7 observations were supported by their excerpts |
+| **Cloud-only image with Anthropic scoring**, browser upload of the **44-second** synthetic clip | **Valid report first time, no correction, no manual retry**: Excellent, 2,449 input and 880 output tokens, scoring 6.2 s, **10.4 s** from click to done, peak memory 74 MiB, seek 0:00 to 27.08 s beside the cited excerpt, temporary files cleaned. All 6 observations supported |
+| Same image, browser upload of the **10-minute** (5.0 MB) synthetic recording | **Valid report first time, no correction, no manual retry**: Excellent, 6,215 input and 1,126 output tokens, Deepgram 11.0 s plus scoring 7.7 s, **19.4 s** from click to done, peak memory 96 MiB, seek 0:00 to 81.59 s of 619.7 s beside the cited recap, temporary files cleaned. 6 of 7 observations fully supported; 1 transcript-wide finding bundled two claims (its examples support only the repetition half) |
+| Cloud-only "fail clearly" behaviour (real containers, no external calls) | With no keys, only Groq, or only Deepgram: health reports what is missing, uploads get a 503 with a plain message, nothing is saved, and the log names the variable |
+| Largest upload through the web page | **5.0 MB**, the 10-minute synthetic recording, which produced a valid report with Anthropic scoring (it could not be scored with Groq) |
+| Longest recording scored | **10 minutes 20 seconds (619.7 s)**, synthetic (the same 44-second lesson repeated 14 times, which the model noticed and reported). **Hour-long recordings are untested.** |
 | Upload limit | **200 MB is the configured limit.** It has not been tested at that size, and **hosting limits are unverified** |
 | Hosted deployment | **Not available yet.** No live URL; hosted upload, timeouts and memory are unverified |
 | Real classes or the organiser dataset | **Not validated** |
 | Listening to a cited moment | Not done yet (seek was checked by video position and excerpt only) |
+
+**Known issues.**
+
+1. **First-attempt validation failures are a Groq-path problem so far.** With Groq, the model's first report broke the 4-segment citation cap in both recent cloud runs (7 segments in one observation), and the correction call recovered it in one run but not the other. With Anthropic `claude-sonnet-5-5` the first report was valid in all three tests (the replay and both uploads). That is three runs, not a measured success rate, and the cap, the segments and the correction logic are unchanged.
+2. **Groq's account tier cannot score long recordings** (8,000 tokens per minute for that model on the tested account; the 10-minute recording was rejected repeatably). Anthropic scoring avoids this in the tests so far: the real input for the 10-minute transcript was 6,215 tokens, and the whole call finished in 7.7 to 8.2 s. **Extrapolation, not tested:** input grew about 33 tokens per transcript segment between the 10-segment clip (2,449 tokens) and the 124-segment recording (6,215), so a 60-minute class of a few hundred segments might need roughly 10,000 to 30,000 input tokens, well inside the model's context window; Anthropic's own per-minute limits for this account were not checked. At the listed prices ($2 per million input tokens, $10 per million output tokens) the 10-minute review used tokens worth about two US cents (my arithmetic from the listed prices, not a billing figure).
+3. **The server-side refusal fallback is not enabled** for the Anthropic provider (it is a beta parameter that could not be tested; a model refusal returns a clear error). Classroom transcripts are unlikely to be refused, but it has not been exercised.
 
 Local Whisper needs roughly 0.8–1.3 GiB for the tested clips. A linear extrapolation (not measured) suggests a 60-minute recording could need about 3–4 GiB, so give the host at least 4 GB of memory, or use the cloud option if the organiser permits it.
 
@@ -134,5 +164,5 @@ server/     FastAPI app and the bounded job manager
 frontend/   React + TypeScript + Vite UI
 tests/      unit and API tests (with small synthetic fixtures)
 scripts/    helpers for synthetic media and comparisons
-Dockerfile  production image; requirements.txt pins every dependency
+Dockerfile, Dockerfile.cloud  full and cloud-only images; requirements.txt and requirements-cloud.txt pin every dependency
 ```

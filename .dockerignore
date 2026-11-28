@@ -20,3 +20,4 @@ AI_INTERACTION_HISTORY.md
 **/*.pyc
 .dockerignore
 Dockerfile
+Dockerfile.cloud

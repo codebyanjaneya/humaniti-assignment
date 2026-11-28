@@ -24,6 +24,7 @@ export default function App() {
   const [pollTick, setPollTick] = useState(0); // bump to (re)start polling for the current job
   const [scoringConfigured, setScoringConfigured] = useState<boolean | null>(null);
   const [cloud, setCloud] = useState({ enabled: false, available: false });
+  const [cfg, setCfg] = useState<{ loaded: boolean; cloudOnly: boolean; ready: boolean; missing: string[] }>({ loaded: false, cloudOnly: false, ready: true, missing: [] });
   const [maxUploadMb, setMaxUploadMb] = useState<number | null>(null);
   const [transcriber, setTranscriber] = useState<Transcriber>("whisper");
   const [usedTranscription, setUsedTranscription] = useState<string | null>(null);
@@ -38,6 +39,7 @@ export default function App() {
       setScoringConfigured(h ? h.scoring_configured : null);
       setCloud({ enabled: !!h?.deepgram_enabled, available: !!h?.deepgram_available });
       setMaxUploadMb(h?.max_upload_mb ?? null);
+      setCfg({ loaded: true, cloudOnly: !!h?.cloud_only, ready: h ? h.ready !== false : true, missing: h?.missing ?? [] });
     });
   }, []);
 
@@ -78,7 +80,7 @@ export default function App() {
     reset();
     setPhase("uploading");
     try {
-      const id = await uploadRecording(file, transcriber, setUploadFraction);
+      const id = await uploadRecording(file, cfg.cloudOnly ? "deepgram" : transcriber, setUploadFraction);
       setUploadFraction(1);
       setJobId(id);
       setPhase("queued");
@@ -183,9 +185,15 @@ export default function App() {
         background or tone, and it cannot tell who is speaking.
       </p>
 
-      {scoringConfigured === false && (
+      {!cfg.cloudOnly && scoringConfigured === false && (
         <p className="notice" role="status">
           Scoring is not configured on this server yet, so assessments will stop after transcription.
+        </p>
+      )}
+
+      {!cfg.ready && (
+        <p className="error-panel" role="alert" data-testid="not-ready">
+          <strong>This server is not fully set up.</strong> {cfg.missing.join(" and ")} {cfg.missing.length > 1 ? "are" : "is"} not configured. Please contact the administrator.
         </p>
       )}
 
@@ -206,6 +214,12 @@ export default function App() {
                 "No recording selected"
               )}
             </p>
+            {cfg.cloudOnly ? (
+              <p className="transcriber-fixed" data-testid="cloud-only-note">
+                <span className="label">Transcription</span>
+                <strong>Deepgram (cloud).</strong> <span className="hint">The recording's audio is sent to Deepgram for transcription.</span>
+              </p>
+            ) : (
             <fieldset className="transcriber" disabled={running}>
               <legend className="label">Transcription</legend>
               <label className="radio">
@@ -227,7 +241,8 @@ export default function App() {
                 </span>
               </label>
             </fieldset>
-            <button className="btn primary assess" onClick={submit} disabled={!file || running}>
+            )}
+            <button className="btn primary assess" onClick={submit} disabled={!file || running || !cfg.loaded || !cfg.ready}>
               {running ? "Assessing…" : "Assess"}
             </button>
           </div>

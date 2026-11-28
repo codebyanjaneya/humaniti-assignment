@@ -79,3 +79,5 @@ video { width: 100%; border-radius: 8px; background: #000; max-height: 260px; }
 .radio { display: grid; grid-template-columns: 20px 1fr; gap: 8px; align-items: start; cursor: pointer; }
 .radio.off { opacity: .6; cursor: not-allowed; } .radio input { margin-top: 4px; width: 18px; height: 18px; }
 .radio .hint { display: block; margin: 0; }
+.transcriber-fixed { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 0; }
+.transcriber-fixed .hint { display: inline; }

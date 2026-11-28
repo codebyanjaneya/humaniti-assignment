@@ -1,4 +1,5 @@
-"""Groq-based rubric evaluator (one model call per review).
+"""Rubric evaluator with a configurable scoring provider (Groq or Anthropic): one model call per review,
+plus at most one correction call.
 
 Trust boundary:
   * The model returns scores, rationales and observations that cite transcript segment IDs.
@@ -6,7 +7,8 @@ Trust boundary:
     timestamps. The model never supplies a displayed quote or timestamp.
   * Python computes the overall rating from rubric.py. The model never supplies it.
 
-Configuration (server-side environment only): GROQ_API_KEY, GROQ_MODEL.
+Configuration (server-side environment only): SCORER=groq|anthropic (default groq); GROQ_API_KEY, GROQ_MODEL;
+ANTHROPIC_API_KEY, ANTHROPIC_MODEL, ANTHROPIC_MAX_OUTPUT_TOKENS, ANTHROPIC_EFFORT.
 Keys are never printed, logged or placed in error messages.
 """
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from typing import Callable, Literal, Optional
 
@@ -32,6 +35,7 @@ class ReviewError(Exception):
     def __init__(self, code: str, message: str, retryable: bool = False, details: dict | None = None):
         super().__init__(message)
         self.code, self.message, self.retryable, self.details = code, message, retryable, details
+        self.offender: str | None = None     # which criterion/observation caused a validation failure (for the correction prompt)
 
     def to_dict(self) -> dict:
         err = {"code": self.code, "message": self.message, "retryable": self.retryable}
@@ -190,7 +194,9 @@ Rules:
   That is different from a transcript-wide absence (below).
 - Silence is context only. Never use a silence gap, or time given for an attempt, as evidence for any score.
   Do not mention pauses or silence in strengths, concerns or rationales.
-- Each observation is ONE material claim about ONE thing. If you credit an opening and a recap, write two
+- Each observation is ONE narrow claim about ONE thing, and cites ONLY the segments needed to support that claim
+  (usually 1 or 2, never more than 4). If a claim seems to need more than 4 segments, narrow it or split it into
+  several observations. If you credit an opening and a recap, write two
   observations, each citing the segment IDs that contain that element alone. Never mention something in a note or
   rationale (a question, an example, a follow-up, a recap) that is not backed by an observation with its own citation.
   Do not repeat in a rationale a claim you have not cited.
@@ -203,7 +209,9 @@ Rules:
   reach an edge, do not claim the opening (start) or closure (end) is missing.
 - Cite 1-4 segment IDs exactly as they appear, e.g. "seg-0004". Do not quote the transcript and do not write
   times or durations; the system adds quotes and timestamps itself.
-- Each scored criterion needs at least one observation of kind "strength" or "concern" with scope "segments".
+- EVERY scored criterion needs its OWN supported observation: at least one observation of kind "strength" or "concern"
+  with scope "segments" whose "criterion" field is that criterion, citing segments that support it. Do not rely on
+  another criterion's observation. The only alternative is an allowed transcript-wide finding (below).
 - An absence across the whole transcript (for example no question or task anywhere, or no closure when the transcript
   reaches the end) uses scope "transcript_wide", kind "concern". It may list zero or a few segment IDs only as examples.
   It is valid on any scored criterion, and it is not the same as insufficient_evidence.
@@ -232,12 +240,39 @@ Return ONLY JSON of this shape:
 # ---------------- model call ----------------
 
 def _scrub(text: str) -> str:
-    key = os.environ.get("GROQ_API_KEY")
-    return text.replace(key, "[REDACTED]") if key else text
+    for name in ("GROQ_API_KEY", "ANTHROPIC_API_KEY"):
+        key = os.environ.get(name)
+        if key:
+            text = text.replace(key, "[REDACTED]")
+    return text
 
 
 
 from envfile import load_env_file  # noqa: E402  (shared loader; allow-listed names only)
+
+
+_usage = threading.local()          # provider functions record token usage here; evaluate() collects it per call
+
+DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
+DEFAULT_ANTHROPIC_MAX_OUTPUT_TOKENS = 16000     # explicit output budget (covers the model's thinking and the JSON report)
+DEFAULT_ANTHROPIC_EFFORT = "medium"
+SCORERS = ("groq", "anthropic")
+
+
+def scorer_provider() -> str:
+    """Which provider scores reviews (SCORER, default groq). An unknown value is a configuration error."""
+    load_env_file()
+    return (os.environ.get("SCORER") or "groq").strip().lower()
+
+
+def _extract_json(text: str) -> str:
+    """The model is told to return only JSON; tolerate a code fence or a stray sentence around it."""
+    t = text.strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", t).strip()
+    if not t.startswith("{") and "{" in t and "}" in t:
+        t = t[t.index("{"): t.rindex("}") + 1]
+    return t
 
 
 def groq_call(messages: list[dict], timeout_s: float | None = None) -> str:
@@ -254,6 +289,9 @@ def groq_call(messages: list[dict], timeout_s: float | None = None) -> str:
         resp = Groq(api_key=key, max_retries=0).chat.completions.create(   # max_retries=0: the deadline is strict
             model=model, messages=messages, temperature=0,
             response_format={"type": "json_object"}, timeout=timeout_s)
+        u = getattr(resp, "usage", None)
+        _usage.last = {"provider": "groq", "model": model, "input_tokens": getattr(u, "prompt_tokens", None),
+                       "output_tokens": getattr(u, "completion_tokens", None)}
         return resp.choices[0].message.content or ""
     except ReviewError:
         raise
@@ -264,6 +302,65 @@ def groq_call(messages: list[dict], timeout_s: float | None = None) -> str:
                           retryable=True)
 
 
+def anthropic_call(messages: list[dict], timeout_s: float | None = None) -> str:
+    """One Anthropic Messages call; returns the reply as JSON text. Config from the environment only.
+
+    Uses the same prompt and conversation shape as the Groq path (the system prompt is passed as `system`;
+    the correction call adds an assistant turn and a user turn). An explicit output-token budget is always sent.
+    No sampling parameters, prefill or thinking budget are sent (newer Claude models reject them)."""
+    load_env_file()
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise ReviewError("scorer_not_configured", "Scoring is not configured: ANTHROPIC_API_KEY is not set on the server.")
+    model = os.environ.get("ANTHROPIC_MODEL") or DEFAULT_ANTHROPIC_MODEL
+    try:
+        max_tokens = int(os.environ.get("ANTHROPIC_MAX_OUTPUT_TOKENS") or DEFAULT_ANTHROPIC_MAX_OUTPUT_TOKENS)
+    except ValueError:
+        raise ReviewError("scorer_not_configured", "Scoring is misconfigured: ANTHROPIC_MAX_OUTPUT_TOKENS is not a number.")
+    effort = os.environ.get("ANTHROPIC_EFFORT") or DEFAULT_ANTHROPIC_EFFORT
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    turns = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
+    try:
+        import anthropic
+        client = anthropic.Anthropic(api_key=key, max_retries=0)          # max_retries=0: the shared deadline is strict
+        kwargs = dict(model=model, max_tokens=max_tokens, system=system, messages=turns,
+                      output_config={"effort": effort}, timeout=timeout_s)
+        resp = client.messages.create(**kwargs)
+        u = getattr(resp, "usage", None)
+        _usage.last = {"provider": "anthropic", "model": getattr(resp, "model", None) or model,
+                       "input_tokens": getattr(u, "input_tokens", None), "output_tokens": getattr(u, "output_tokens", None),
+                       "max_output_tokens": max_tokens, "stop_reason": getattr(resp, "stop_reason", None)}
+        if resp.stop_reason == "refusal":
+            raise ReviewError("scorer_refused", "The scoring model declined to assess this recording.")
+        text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
+        # A reply cut off by the output budget (stop_reason "max_tokens") is returned as is: it fails validation as
+        # invalid JSON and so gets the single correction call. The stop reason stays in the recorded usage.
+        return _extract_json(text)
+    except ReviewError:
+        raise
+    except Exception as e:            # never surface headers or keys
+        name = type(e).__name__
+        if name == "APITimeoutError":
+            raise ReviewError("scoring_timeout", "The scoring service did not answer in time. Please try again.", retryable=True)
+        if name == "NotFoundError":
+            raise ReviewError("scorer_not_configured", f"The configured scoring model '{model}' was not found.")
+        if name in ("AuthenticationError", "PermissionDeniedError"):
+            raise ReviewError("scorer_failed", f"The scoring service rejected this server's credentials ({name}).")
+        retry = name in ("RateLimitError", "InternalServerError", "APIConnectionError", "OverloadedError") or \
+            (getattr(e, "status_code", 0) or 0) >= 500
+        raise ReviewError("scorer_failed", f"The scoring service call failed ({name}): {_scrub(str(e))[:200]}", retryable=retry)
+
+
+def score_call(messages: list[dict], timeout_s: float | None = None) -> str:
+    """Default model call: dispatches to the provider named by SCORER."""
+    provider = scorer_provider()
+    if provider == "anthropic":
+        return anthropic_call(messages, timeout_s)
+    if provider == "groq":
+        return groq_call(messages, timeout_s)
+    raise ReviewError("scorer_not_configured", f"Scoring is misconfigured: unknown scoring provider '{provider}'.")
+
+
 # ---------------- citation resolution and report assembly ----------------
 
 def resolve_citations(model_report: ModelReport, tr: dict) -> list[dict]:
@@ -271,9 +368,14 @@ def resolve_citations(model_report: ModelReport, tr: dict) -> list[dict]:
     by_id = {s["id"]: s for s in tr["segments"]}
     unknown = sorted({sid for o in model_report.observations for sid in o.segment_ids if sid not in by_id})
     if unknown:
-        raise ReviewError("unknown_citation",
+        err = ReviewError("unknown_citation",
                           f"The scorer cited segments that do not exist in the transcript: {', '.join(unknown)}. "
                           "The report was rejected.")
+        for i, o in enumerate(model_report.observations):
+            if any(sid not in by_id for sid in o.segment_ids):
+                err.offender = f"observation #{i + 1} (criterion '{o.criterion}', kind '{o.kind}') cites a segment that does not exist"
+                break
+        raise err
     resolved = []
     for o in model_report.observations:
         resolved.append({
@@ -292,6 +394,25 @@ def resolve_citations(model_report: ModelReport, tr: dict) -> list[dict]:
     return resolved
 
 
+def _find_offender(data, first_error: dict) -> str | None:
+    """Name the criterion or observation behind a validation error, from indexes and criterion names only
+    (never the model's free text), so the correction call can point at the exact problem."""
+    loc, msg = list(first_error.get("loc", ())), str(first_error.get("msg", ""))
+    try:
+        if len(loc) >= 2 and loc[0] == "observations" and isinstance(loc[1], int) and isinstance(data, dict):
+            o = data["observations"][loc[1]]
+            n = len(o.get("segment_ids") or []) if isinstance(o, dict) else 0
+            field = loc[2] if len(loc) > 2 else "this observation"
+            extra = f" and cites {n} segment(s)" if field == "segment_ids" else ""
+            return f"observation #{loc[1] + 1} (criterion '{o.get('criterion')}', kind '{o.get('kind')}'){extra}; field: {field}"
+        if len(loc) >= 2 and loc[0] == "criteria" and isinstance(loc[1], int) and isinstance(data, dict):
+            return f"the entry for criterion '{data['criteria'][loc[1]].get('criterion')}'"
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    m = re.search(r"\b(" + "|".join(R.CRITERIA) + r")\b", msg)
+    return f"criterion '{m.group(1)}'" if m else None
+
+
 def parse_model_output(raw: str) -> ModelReport:
     try:
         data = json.loads(raw)
@@ -301,9 +422,11 @@ def parse_model_output(raw: str) -> ModelReport:
         return ModelReport.model_validate(data)
     except ValidationError as e:
         first = e.errors()[0]
-        raise ReviewError("invalid_scorer_output",
+        err = ReviewError("invalid_scorer_output",
                           f"The scorer's report failed validation: {first['msg']} "
                           f"({'.'.join(str(p) for p in first['loc'])}).")
+        err.offender = _find_offender(data, first)
+        raise err
 
 
 _ELEMENT_WORDS = {
@@ -365,17 +488,20 @@ def build_report(model_report: ModelReport, tr: dict) -> dict:
 
 def _correction_message(err: ReviewError, tr: dict) -> dict:
     ids = ", ".join(x["id"] for x in tr["segments"])
+    where = (f"The problem is in: {err.offender}.\n" if err.offender else "")
     return {"role": "user", "content": (
-        f"Your previous report was rejected by validation: {err.message}\n"
-        "Return the COMPLETE corrected JSON report (all four criteria and all observations), following every rule "
-        f"in the instructions, for the same transcript. Cite only these segment IDs: {ids}. Return only JSON.")}
+        f"Your previous report was rejected by validation: {err.message}\n{where}"
+        "Return the COMPLETE corrected JSON report: all four criteria and ALL observations, not only the one that was wrong. "
+        "Keep each observation to one narrow claim that cites only the segments needed (at most 4), and give every scored "
+        "criterion its own supported observation (or an allowed transcript-wide finding), following every rule in the "
+        f"instructions, for the same transcript. Cite only these segment IDs: {ids}. Return only JSON.")}
 
 
 def _validate(raw: str, tr: dict) -> dict:
     return build_report(parse_model_output(raw), tr)
 
 
-def evaluate(tr: dict, call_model: Callable[..., str] = groq_call,
+def evaluate(tr: dict, call_model: Callable[..., str] = score_call,
              deadline_s: float = R.SCORING_DEADLINE_SECONDS, clock: Callable[[], float] = time.monotonic) -> dict:
     """Score a transcript from app/transcribe.py. Raises ReviewError.
 
@@ -394,10 +520,14 @@ def evaluate(tr: dict, call_model: Callable[..., str] = groq_call,
             raise ReviewError("scoring_timeout", f"Scoring did not finish within {deadline_s:.0f} s. Please try again.",
                               retryable=True, details={"calls": calls})
         t0 = clock()
+        _usage.last = None
         try:
             return call_model(messages, remaining)
         finally:
-            calls.append({"call_s": round(clock() - t0, 2)})
+            entry = {"call_s": round(clock() - t0, 2)}
+            if getattr(_usage, "last", None):
+                entry["usage"] = _usage.last
+            calls.append(entry)
 
     messages = build_prompt(tr)
     raw1 = call(messages)
@@ -425,7 +555,11 @@ def evaluate(tr: dict, call_model: Callable[..., str] = groq_call,
                 details={"first_error": {"code": e1.code, "message": e1.message},
                          "second_error": {"code": e2.code, "message": e2.message}, "calls": calls})
     report["timing_s"] = {"scoring": round(clock() - start, 2), "model_calls": [c["call_s"] for c in calls]}
+    usage = [c.get("usage") for c in calls]
+    first_usage = next((u for u in usage if u), None)
     report["scoring"] = {"calls": len(calls), "corrected": first_error is not None,
+                         "provider": first_usage["provider"] if first_usage else None,
+                         "model": first_usage["model"] if first_usage else None, "usage": usage,
                          "first_error": None if first_error is None else
                          {"code": first_error.code, "message": first_error.message}}
     return report

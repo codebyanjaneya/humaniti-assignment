@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-ALLOWED = ("GROQ_API_KEY", "GROQ_MODEL", "DEEPGRAM_API_KEY", "DEEPGRAM_MODEL", "DEEPGRAM_LANGUAGE", "ENABLE_DEEPGRAM")
+ALLOWED = ("GROQ_API_KEY", "GROQ_MODEL", "DEEPGRAM_API_KEY", "DEEPGRAM_MODEL", "DEEPGRAM_LANGUAGE", "ENABLE_DEEPGRAM", "CLOUD_ONLY",
+           "SCORER", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_MAX_OUTPUT_TOKENS", "ANTHROPIC_EFFORT")
 
 
 def load_env_file(path: str | None = None) -> None:

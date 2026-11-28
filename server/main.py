@@ -2,6 +2,7 @@
 Reuses app/transcribe.py (FFmpeg + faster-whisper) and app/evaluate.py (rubric + Groq). Keys stay server-side."""
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
@@ -31,14 +32,46 @@ def _err(status: int, code: str, message: str, retryable: bool = False) -> JSONR
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "retryable": retryable}})
 
 
-def deepgram_enabled() -> bool:
-    """Server configuration switch (ENABLE_DEEPGRAM). Off by default; a key being present is NOT enough."""
+def _flag(name: str) -> bool:
     load_env_file()
-    return os.environ.get("ENABLE_DEEPGRAM", "").strip().lower() in {"1", "true", "yes", "on"}
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def cloud_only() -> bool:
+    """CLOUD_ONLY: FFmpeg -> Deepgram -> Groq only. Local Whisper is refused by the API and hidden in the UI."""
+    return _flag("CLOUD_ONLY")
+
+
+def deepgram_enabled() -> bool:
+    """Cloud transcription is on when CLOUD_ONLY is set, or ENABLE_DEEPGRAM is set. A key alone is NOT enough."""
+    return cloud_only() or _flag("ENABLE_DEEPGRAM")
+
+
+def missing_config() -> list[tuple[str, list[str]]]:
+    """Cloud-only mode: providers that are not configured, as (provider, env var names). Never secret values."""
+    if not cloud_only():
+        return []
+    load_env_file()
+    miss = []
+    if not os.environ.get("DEEPGRAM_API_KEY"):
+        miss.append(("transcription (Deepgram)", ["DEEPGRAM_API_KEY"]))
+    provider = E.scorer_provider()
+    if provider == "anthropic":
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            miss.append(("scoring (Anthropic)", ["ANTHROPIC_API_KEY"]))
+    elif provider == "groq":
+        names = [n for n in ("GROQ_API_KEY", "GROQ_MODEL") if not os.environ.get(n)]
+        if names:
+            miss.append(("scoring (Groq)", names))
+    else:
+        miss.append((f"scoring (unknown provider '{provider}')", ["SCORER"]))
+    return miss
 
 
 def _transcribe(path: Path, backend: str = "whisper") -> dict:
     """Local faster-whisper by default; Deepgram (cloud, sends audio) only when enabled by configuration AND selected."""
+    if cloud_only() and backend != "deepgram":                  # cloud image: local Whisper is not installed
+        raise T.TranscriptionError("transcriber_not_available", "Local transcription is not available on this server.")
     if backend == "deepgram":
         if not deepgram_enabled():                     # defence in depth: also guards retries and direct calls
             raise T.TranscriptionError("transcriber_disabled",
@@ -63,6 +96,8 @@ def get_manager() -> JobManager:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_manager()
+    for provider, names in missing_config():            # fail clearly in the log; uploads are refused with a 503
+        logging.getLogger("review").error("cloud-only mode: %s is not configured; set %s", provider, ", ".join(names))
     yield
     if manager:
         manager.shutdown()
@@ -74,14 +109,30 @@ app = FastAPI(title="Class quality review", lifespan=lifespan)
 @app.get("/api/health")
 def health():
     E.load_env_file()
-    return {"ok": True, "scoring_configured": bool(os.environ.get("GROQ_API_KEY") and os.environ.get("GROQ_MODEL")),
+    provider = E.scorer_provider()
+    scoring = bool(os.environ.get("ANTHROPIC_API_KEY")) if provider == "anthropic" else \
+        bool(provider == "groq" and os.environ.get("GROQ_API_KEY") and os.environ.get("GROQ_MODEL"))
+    dg_available = deepgram_enabled() and DG.configured()
+    miss = [p for p, _ in missing_config()]
+    return {"ok": True, "scoring_configured": scoring, "scorer": provider,
             "deepgram_enabled": deepgram_enabled(), "deepgram_configured": DG.configured(),
-            "deepgram_available": deepgram_enabled() and DG.configured(), "max_upload_mb": MAX_UPLOAD_MB}
+            "deepgram_available": dg_available, "max_upload_mb": MAX_UPLOAD_MB,
+            "cloud_only": cloud_only(), "ready": not miss, "missing": miss,
+            "transcribers": ["deepgram"] if cloud_only() else (["whisper", "deepgram"] if dg_available else ["whisper"])}
 
 
 @app.post("/api/reviews", status_code=202)
-async def create_review(file: UploadFile = File(...), transcriber: str = Form("whisper")):
+async def create_review(file: UploadFile = File(...), transcriber: str | None = Form(None)):
     m = get_manager()
+    miss = missing_config()
+    if miss:                                              # cloud-only and a provider is not configured: fail clearly
+        return _err(503, "service_not_configured",
+                    "This server is not fully set up: " + " and ".join(p for p, _ in miss)
+                    + (" are" if len(miss) > 1 else " is") + " not configured. Please contact the administrator.")
+    if transcriber is None:
+        transcriber = "deepgram" if cloud_only() else "whisper"
+    if cloud_only() and transcriber == "whisper":
+        return _err(400, "transcriber_not_available", "Local transcription is not available on this server.")
     if transcriber not in ("whisper", "deepgram"):
         return _err(400, "invalid_transcriber", "Unknown transcription option. Please choose local or cloud transcription.")
     if transcriber == "deepgram" and not deepgram_enabled():
