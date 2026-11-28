@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getHealth, getReview, retryReview, uploadRecording } from "./api";
 import ErrorPanel from "./components/ErrorPanel";
-import ReportView from "./components/ReportView";
+import ReportView, { RatingBand } from "./components/ReportView";
 import StageList, { type Phase } from "./components/StageList";
 import type { ApiErrorBody, JobStatus, Report, Transcriber } from "./types";
 import { formatSize } from "./util";
@@ -9,6 +9,20 @@ import { formatSize } from "./util";
 const POLL_MS = 1000;
 const MAX_POLL_FAILURES = 5;
 const RUNNING: Phase[] = ["uploading", "queued", "transcribing", "assessing"];
+
+/** True in the single-column layout (under 900 px), where the long page buries the result on a phone. */
+const NARROW = "(max-width: 899px)";
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => typeof matchMedia === "function" && matchMedia(NARROW).matches);
+  useEffect(() => {
+    const m = matchMedia(NARROW);
+    const on = () => setNarrow(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
 
 export default function App() {
   const [file, setFile] = useState<File | null>(null);
@@ -29,10 +43,30 @@ export default function App() {
   const [transcriber, setTranscriber] = useState<Transcriber>("whisper");
   const [usedTranscription, setUsedTranscription] = useState<string | null>(null);
 
+  const [previewOpen, setPreviewOpen] = useState(false); // the preview fold, used only in the compact (phone) result view
+  const narrow = useNarrow();
+
   const busy = useRef(false); // synchronous guard against double submits
   const videoRef = useRef<HTMLVideoElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const bandRef = useRef<HTMLElement>(null);
   const running = RUNNING.includes(phase);
+  // Compact result view: single-column layout with a finished report. The upload controls shrink to a filename row,
+  // the rating comes first and the preview sits just below it.
+  const compact = narrow && phase === "done" && !!report;
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
+
+  // Once the assessment finishes on a phone, bring the rating into view (and move focus there for keyboard and
+  // screen reader users). Only when the phase changes, so rotating the phone later does not jump the page.
+  useEffect(() => {
+    if (phase !== "done" || !narrowRef.current) return;
+    const el = bandRef.current;
+    if (!el) return;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+    el.focus({ preventScroll: true });
+  }, [phase]);
 
   useEffect(() => {
     getHealth().then((h) => {
@@ -54,6 +88,7 @@ export default function App() {
     setUploadFraction(0);
     setJobId(null);
     setUsedTranscription(null);
+    setPreviewOpen(false);
   };
 
   const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -64,6 +99,7 @@ export default function App() {
     setFile(f);
     setPreviewUrl(f ? URL.createObjectURL(f) : null);
     e.target.value = ""; // allow choosing the same file again after an error
+    if (narrowRef.current) window.scrollTo({ top: 0 });
   };
 
   const fail = useCallback((err: ApiErrorBody, at: "uploading" | "transcribing" | "assessing", canRetry = false) => {
@@ -167,133 +203,184 @@ export default function App() {
   const chooseAnother = () => inputRef.current?.click();
 
   const seek = (t: number) => {
+    // In the compact view the preview may be folded: open it first. The video element stays mounted (and keeps loading
+    // its metadata) while folded, so the first tap works; if metadata has not arrived yet, seek as soon as it does.
+    if (compact && !previewOpen) setPreviewOpen(true);
     const v = videoRef.current;
     if (!v) return;
-    v.currentTime = t;
-    v.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const apply = () => {
+      v.currentTime = t;
+    };
+    if (v.readyState >= 1) apply();
+    else v.addEventListener("loadedmetadata", apply, { once: true });
+    requestAnimationFrame(() => v.scrollIntoView({ block: "nearest", behavior: "smooth" }));
   };
 
+  const picker = (label: string, cls = "btn") => (
+    <>
+      <input ref={inputRef} id="file" type="file" accept="video/*,audio/*,.mkv,.mov" onChange={onPick} disabled={running} className="visually-hidden" />
+      <label htmlFor="file" className={`${cls} ${running ? "disabled" : ""}`} aria-disabled={running}>
+        {label}
+      </label>
+    </>
+  );
+
+  const previewVideo = previewUrl && <video ref={videoRef} src={previewUrl} controls preload="metadata" data-testid="preview" />;
+  const done = phase === "done" && !!report;
+
   return (
-    <div className="page">
-      <header className="top">
-        <h1>Class recording review</h1>
-        <p>Upload an online class recording to get a Poor, Average, Good or Excellent rating with evidence you can check.</p>
+    <div className="app">
+      <header className="band band-top">
+        <div className="inner top">
+          <h1>Class recording review</h1>
+          <p>Upload an online class recording to get a Poor, Average, Good or Excellent rating with evidence you can check.</p>
+        </div>
       </header>
 
-      <p className="speech-note" role="note">
-        <strong>Speech evidence only.</strong> The assessment uses what is said in the recording. It does not assess camera, lighting,
-        background or tone, and it cannot tell who is speaking.
-      </p>
-
-      {!cfg.cloudOnly && scoringConfigured === false && (
-        <p className="notice" role="status">
-          Scoring is not configured on this server yet, so assessments will stop after transcription.
-        </p>
-      )}
-
-      {!cfg.ready && (
-        <p className="error-panel" role="alert" data-testid="not-ready">
-          <strong>This server is not fully set up.</strong> {cfg.missing.join(" and ")} {cfg.missing.length > 1 ? "are" : "is"} not configured. Please contact the administrator.
-        </p>
-      )}
-
-      <main className="layout">
-        <section className="panel" aria-label="Recording">
-          <div className="picker card">
-            <input ref={inputRef} id="file" type="file" accept="video/*,audio/*,.mkv,.mov" onChange={onPick} disabled={running} className="visually-hidden" />
-            <label htmlFor="file" className={`btn ${running ? "disabled" : ""}`} aria-disabled={running}>
-              {file ? "Choose a different recording" : "Choose a recording"}
-            </label>
-            {maxUploadMb !== null && <p className="hint" data-testid="max-size">Maximum file size: {maxUploadMb} MB.</p>}
+      {compact && file && (
+        <div className="inner file-row-wrap">
+          <div className="card file-row" data-testid="file-row">
             <p className="filename" data-testid="filename">
-              {file ? (
-                <>
-                  <span className="name">{file.name}</span> <span className="size">{formatSize(file.size)}</span>
-                </>
-              ) : (
-                "No recording selected"
-              )}
+              <span className="name">{file.name}</span> <span className="size">{formatSize(file.size)}</span>
             </p>
-            {cfg.cloudOnly ? (
-              <p className="transcriber-fixed" data-testid="cloud-only-note">
-                <span className="label">Transcription</span>
-                <strong>Deepgram (cloud).</strong> <span className="hint">The recording's audio is sent to Deepgram for transcription.</span>
-              </p>
-            ) : (
-            <fieldset className="transcriber" disabled={running}>
-              <legend className="label">Transcription</legend>
-              <label className="radio">
-                <input type="radio" name="transcriber" value="whisper" checked={transcriber === "whisper"} onChange={() => setTranscriber("whisper")} />
-                <span>
-                  <strong>Local (faster-whisper)</strong>
-                  <span className="hint">The audio stays on this server.</span>
-                </span>
-              </label>
-              <label className={`radio ${cloud.available ? "" : "off"}`}>
-                <input type="radio" name="transcriber" value="deepgram" checked={transcriber === "deepgram"} disabled={!cloud.available} onChange={() => setTranscriber("deepgram")} />
-                <span>
-                  <strong>Deepgram (cloud)</strong>
-                  <span className="hint">{cloud.available
-                      ? "Faster. The recording's audio is sent to Deepgram."
-                      : cloud.enabled
-                        ? "Not configured on this server."
-                        : "Turned off on this server."}</span>
-                </span>
-              </label>
-            </fieldset>
-            )}
-            <button className="btn primary assess" onClick={submit} disabled={!file || running || !cfg.loaded || !cfg.ready}>
-              {running ? "Assessing…" : "Assess"}
-            </button>
+            {picker("Choose another recording")}
           </div>
+        </div>
+      )}
 
-          {previewUrl && (
-            <div className="card preview">
-              <p className="label">Local preview (never uploaded anywhere except for the review)</p>
-              <video ref={videoRef} src={previewUrl} controls preload="metadata" data-testid="preview" />
-            </div>
-          )}
+      {done && report && <RatingBand report={report} transcribedWith={usedTranscription} bandRef={bandRef} />}
 
-          {(running || phase === "error" || phase === "done") && (
-            <div className="card" aria-live="polite">
-              <StageList phase={phase} uploadFraction={uploadFraction} stageSeconds={stageSeconds} failedAt={failedAt} />
-            </div>
-          )}
-        </section>
+      {compact && previewUrl && (
+        <div className="preview-dock">
+          <div className="inner">
+            <details className="card preview fold" open={previewOpen} onToggle={(e) => setPreviewOpen(e.currentTarget.open)}>
+              <summary>
+                Local preview <span className="hint">(never uploaded anywhere except for the review)</span>
+              </summary>
+              {previewVideo}
+            </details>
+          </div>
+        </div>
+      )}
 
-        <section className="results" aria-label="Results">
-          {phase === "error" && error && (
-            <ErrorPanel
-              error={error}
-              canRetryScoring={canRetryScoring}
-              canResubmit={!!file}
-              onRetryScoring={retryScoring}
-              onResubmit={resubmit}
-              onChooseAnother={chooseAnother}
-            />
-          )}
-          {phase === "done" && report && (
-            <>
-              {usedTranscription && (
-                <p className="hint" data-testid="transcribed-with">
-                  Transcribed with {usedTranscription}.
+      <div className="inner page">
+        {!done && (
+          <p className="speech-note" role="note">
+            <strong>Speech evidence only.</strong> The assessment uses what is said in the recording. It does not assess camera, lighting,
+            background or tone, and it cannot tell who is speaking.
+          </p>
+        )}
+
+        {!cfg.cloudOnly && scoringConfigured === false && (
+          <p className="notice" role="status">
+            Scoring is not configured on this server yet, so assessments will stop after transcription.
+          </p>
+        )}
+
+        {!cfg.ready && (
+          <p className="error-panel" role="alert" data-testid="not-ready">
+            <strong>This server is not fully set up.</strong> {cfg.missing.join(" and ")} {cfg.missing.length > 1 ? "are" : "is"} not configured. Please contact the administrator.
+          </p>
+        )}
+
+        <main className="layout">
+          {!compact && (
+            <section className="panel" aria-label="Recording">
+              <div className="picker card">
+                {picker(file ? "Choose a different recording" : "Choose a recording")}
+                {maxUploadMb !== null && <p className="hint" data-testid="max-size">Maximum file size: {maxUploadMb} MB.</p>}
+                <p className="filename" data-testid="filename">
+                  {file ? (
+                    <>
+                      <span className="name">{file.name}</span> <span className="size">{formatSize(file.size)}</span>
+                    </>
+                  ) : (
+                    "No recording selected"
+                  )}
                 </p>
+                {cfg.cloudOnly ? (
+                  <p className="transcriber-fixed" data-testid="cloud-only-note">
+                    <span className="label">Transcription</span>
+                    <strong>Deepgram (cloud).</strong> <span className="hint">The recording's audio is sent to Deepgram for transcription.</span>
+                  </p>
+                ) : (
+                <fieldset className="transcriber" disabled={running}>
+                  <legend className="label">Transcription</legend>
+                  <label className="radio">
+                    <input type="radio" name="transcriber" value="whisper" checked={transcriber === "whisper"} onChange={() => setTranscriber("whisper")} />
+                    <span>
+                      <strong>Local (faster-whisper)</strong>
+                      <span className="hint">The audio stays on this server.</span>
+                    </span>
+                  </label>
+                  <label className={`radio ${cloud.available ? "" : "off"}`}>
+                    <input type="radio" name="transcriber" value="deepgram" checked={transcriber === "deepgram"} disabled={!cloud.available} onChange={() => setTranscriber("deepgram")} />
+                    <span>
+                      <strong>Deepgram (cloud)</strong>
+                      <span className="hint">{cloud.available
+                          ? "Faster. The recording's audio is sent to Deepgram."
+                          : cloud.enabled
+                            ? "Not configured on this server."
+                            : "Turned off on this server."}</span>
+                    </span>
+                  </label>
+                </fieldset>
+                )}
+                <button className="btn primary assess" onClick={submit} disabled={!file || running || !cfg.loaded || !cfg.ready}>
+                  {running ? "Assessing…" : "Assess"}
+                </button>
+              </div>
+
+              {previewUrl && (
+                <div className="card preview">
+                  <p className="label">Local preview (never uploaded anywhere except for the review)</p>
+                  {previewVideo}
+                </div>
               )}
-              <ReportView report={report} onSeek={seek} />
-            </>
+
+              {(running || phase === "error" || phase === "done") && (
+                <div className="card" aria-live="polite">
+                  <StageList phase={phase} uploadFraction={uploadFraction} stageSeconds={stageSeconds} failedAt={failedAt} />
+                </div>
+              )}
+            </section>
           )}
-          {phase === "idle" && (
-            <div className="card empty">
-              <h2>How it works</h2>
-              <ol>
-                <li>Choose a recording and press Assess.</li>
-                <li>The recording is transcribed, then assessed against four provisional criteria.</li>
-                <li>Each finding is shown next to the exact transcript excerpt it relies on. Use the time buttons to jump to that moment in the preview.</li>
-              </ol>
-            </div>
-          )}
-        </section>
-      </main>
+
+          <section className="results" aria-label="Results">
+            {phase === "error" && error && (
+              <ErrorPanel
+                error={error}
+                canRetryScoring={canRetryScoring}
+                canResubmit={!!file}
+                onRetryScoring={retryScoring}
+                onResubmit={resubmit}
+                onChooseAnother={chooseAnother}
+              />
+            )}
+            {done && report && (
+              <>
+                <ReportView report={report} onSeek={seek} />
+                {compact && (
+                  <details className="card extras">
+                    <summary>Processing steps and timings</summary>
+                    <StageList phase={phase} uploadFraction={uploadFraction} stageSeconds={stageSeconds} failedAt={failedAt} />
+                  </details>
+                )}
+              </>
+            )}
+            {phase === "idle" && (
+              <div className="card empty">
+                <h2>How it works</h2>
+                <ol>
+                  <li>Choose a recording and press Assess.</li>
+                  <li>The recording is transcribed, then assessed against four provisional criteria.</li>
+                  <li>Each finding is shown next to the exact transcript excerpt it relies on. Use the time buttons to jump to that moment in the preview.</li>
+                </ol>
+              </div>
+            )}
+          </section>
+        </main>
+      </div>
     </div>
   );
 }

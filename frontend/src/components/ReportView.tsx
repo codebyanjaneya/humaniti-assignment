@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import type { Citation, CriterionResult, Observation, Report } from "../types";
 import { formatTime } from "../util";
 
@@ -53,12 +54,12 @@ function ObservationItem({ o, onSeek }: { o: Observation; onSeek: (s: number) =>
   );
 }
 
+/** The score badge only; the longer explanations live in the card body so the badge can sit beside the title. */
 function ScoreResult({ c }: { c: CriterionResult }) {
   if (c.status === "insufficient_evidence") {
     return (
       <div className="result insufficient" data-testid="insufficient">
         <span className="result-main">Insufficient evidence</span>
-        <span className="result-sub">Not scored and not counted in the overall rating. This is not a zero.</span>
       </div>
     );
   }
@@ -71,7 +72,6 @@ function ScoreResult({ c }: { c: CriterionResult }) {
           <span key={n} className={n <= score ? "pip on" : "pip"} />
         ))}
       </span>
-      <span className="result-sub">{score === 0 ? "Zero means the behaviour is absent across the transcript." : "Scored from the transcript."}</span>
     </div>
   );
 }
@@ -79,25 +79,17 @@ function ScoreResult({ c }: { c: CriterionResult }) {
 function CriterionCard({ c, onSeek }: { c: CriterionResult; onSeek: (s: number) => void }) {
   const segmentObs = c.observations.filter((o) => o.scope === "segments");
   const wideObs = c.observations.filter((o) => o.scope === "transcript_wide");
+  const insufficient = c.status === "insufficient_evidence";
+  const hasEvidence = segmentObs.length + wideObs.length > 0;
   return (
     <article className="card criterion" aria-labelledby={`h-${c.criterion}`}>
       <header>
         <h3 id={`h-${c.criterion}`}>{c.title}</h3>
         <ScoreResult c={c} />
       </header>
-      {c.status === "scored" && c.anchor && (
-        <p className="anchor">
-          <span className="label">What this score means</span> {c.anchor}
-        </p>
-      )}
-      {c.status === "insufficient_evidence" && c.evidence_gap && (
-        <p className="anchor">
-          <span className="label">Why it could not be assessed</span> {c.evidence_gap}
-        </p>
-      )}
-      <p className="rationale">
-        <span className="label">Scoring model's reasoning</span> {c.rationale}
-      </p>
+      {insufficient && <p className="hint prose">Not scored and not counted in the overall rating. This is not a zero.</p>}
+      {!insufficient && c.score === 0 && <p className="hint prose">Zero means the behaviour is absent across the transcript.</p>}
+
       {segmentObs.length > 0 && (
         <>
           <h4>Observations and their evidence</h4>
@@ -123,36 +115,68 @@ function CriterionCard({ c, onSeek }: { c: CriterionResult; onSeek: (s: number) 
           ))}
         </section>
       )}
+
+      {/* A native details element: keyboard operable (Tab, then Enter or Space) with no script. Open by default only
+          when there is no evidence to show, so the explanation is not hidden when it is all there is. */}
+      <details className="why" open={!hasEvidence}>
+        <summary>{insufficient ? "Why it could not be assessed" : "Why this score"}</summary>
+        {!insufficient && c.anchor && (
+          <p className="anchor prose">
+            <span className="label">What this score means</span> {c.anchor}
+          </p>
+        )}
+        {insufficient && c.evidence_gap && (
+          <p className="anchor prose">
+            <span className="label">Why it could not be assessed</span> {c.evidence_gap}
+          </p>
+        )}
+        <p className="rationale prose">
+          <span className="label">Scoring model's reasoning</span> {c.rationale}
+        </p>
+      </details>
     </article>
   );
 }
 
-export default function ReportView({ report, onSeek }: Props) {
+/** Full-width band: rating, summary and the one speech-only scope note. The inner box aligns with the page content. */
+export function RatingBand({ report, transcribedWith, bandRef }: { report: Report; transcribedWith: string | null; bandRef?: Ref<HTMLElement> }) {
   const scored = report.criteria.filter((c) => c.status === "scored").length;
   return (
-    <section className="report" aria-label="Assessment report">
-      <div className={`card rating r-${report.rating.toLowerCase()}`}>
-        <p className="label">Overall rating</p>
-        <p className="rating-word" data-testid="rating">
-          {report.rating}
-        </p>
-        <p className="rating-sub">
-          Mean of {scored} scored {scored === 1 ? "criterion" : "criteria"}: {report.mean_score.toFixed(2)} out of 3
-          {scored < report.criteria.length && ` (${report.criteria.length - scored} had insufficient evidence and are left out)`}
-        </p>
-        {report.provisional && (
-          <p className="hint">Provisional rubric ({report.rubric_version}); rating thresholds are provisional.</p>
-        )}
-        <p className="summary">
-          <span className="label">Summary written by the scoring model</span> {report.summary}
-        </p>
+    <section ref={bandRef} tabIndex={-1} className={`band band-rating r-${report.rating.toLowerCase()}`} aria-label="Overall rating" data-testid="rating-band">
+      <div className="inner rating-grid">
+        <div className="rating-head">
+          <p className="label">Overall rating</p>
+          <p className="rating-word" data-testid="rating">
+            {report.rating}
+          </p>
+          <p className="rating-sub">
+            Mean of {scored} scored {scored === 1 ? "criterion" : "criteria"}: {report.mean_score.toFixed(2)} out of 3
+            {scored < report.criteria.length && ` (${report.criteria.length - scored} had insufficient evidence and are left out)`}
+          </p>
+          {report.provisional && <p className="hint">Provisional rubric ({report.rubric_version}); rating thresholds are provisional.</p>}
+        </div>
+        <div className="rating-body">
+          <p className="summary prose">
+            <span className="label">Summary written by the scoring model</span> {report.summary}
+          </p>
+          <p className="speech-note" role="note">
+            <strong>Speech evidence only.</strong> This assessment is based on what is said in the recording. It does not assess camera,
+            lighting, background or tone, and it cannot tell who is speaking.
+          </p>
+          {transcribedWith && (
+            <p className="hint" data-testid="transcribed-with">
+              Transcribed with {transcribedWith}.
+            </p>
+          )}
+        </div>
       </div>
+    </section>
+  );
+}
 
-      <div className="speech-note" role="note">
-        <strong>Speech evidence only.</strong> This assessment is based on what is said in the recording. It does not assess
-        camera, lighting, background or tone.
-      </div>
-
+export default function ReportView({ report, onSeek }: Props) {
+  return (
+    <section className="report" aria-label="Assessment by criterion">
       {report.criteria.map((c) => (
         <CriterionCard key={c.criterion} c={c} onSeek={onSeek} />
       ))}
