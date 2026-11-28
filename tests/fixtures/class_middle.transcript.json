@@ -1,0 +1,60 @@
+{
+ "ok": true,
+ "source": "class_middle.mp4",
+ "duration_s": 27.74,
+ "model": "small",
+ "device": "cpu",
+ "compute_type": "int8",
+ "language": "en",
+ "language_probability": 0.997,
+ "timing_s": {
+  "extract": 0.07,
+  "model_load": 1.77,
+  "transcribe": 4.82,
+  "total": 6.68
+ },
+ "segments": [
+  {
+   "id": "seg-0001",
+   "start": 0.0,
+   "end": 4.38,
+   "text": "Good morning everyone, today we are going to learn how to add fractions that have the"
+  },
+  {
+   "id": "seg-0002",
+   "start": 4.38,
+   "end": 5.3,
+   "text": "same bottom number."
+  },
+  {
+   "id": "seg-0003",
+   "start": 5.96,
+   "end": 10.3,
+   "text": "When the bottom numbers are the same, you add the top numbers and keep the bottom number,"
+  },
+  {
+   "id": "seg-0004",
+   "start": 10.6,
+   "end": 14.14,
+   "text": "for example, one-fifth plus two-fifths is three-fifths."
+  },
+  {
+   "id": "seg-0005",
+   "start": 14.76,
+   "end": 19.16,
+   "text": "Now try this one on your own, what is two-sevenths plus three-sevenths."
+  },
+  {
+   "id": "seg-0006",
+   "start": 22.95,
+   "end": 24.73,
+   "text": "Okay, let us move on."
+  },
+  {
+   "id": "seg-0007",
+   "start": 25.39,
+   "end": 27.03,
+   "text": "That is all for today, goodbye."
+  }
+ ]
+}

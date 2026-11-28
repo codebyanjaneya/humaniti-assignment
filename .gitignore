@@ -1,0 +1,17 @@
+AI_INTERACTION_HISTORY.md
+.venv/
+__pycache__/
+.env
+.env.*
+brief.pdf
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+docker.env
+*.env
+
+# Not for GitHub: generated media/outputs, snapshots, and the private submission drafts
+data/
+baselines/
+submission/
+!.env.example

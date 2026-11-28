@@ -1,0 +1,22 @@
+# Keep secrets, organiser material and bulky local files OUT of the image build context.
+.git
+.gitignore
+.venv
+**/node_modules
+frontend/dist
+**/.env
+**/.env.*
+*.env
+data
+baselines
+tests
+scripts
+brief.pdf
+*.pdf
+*.mp4
+*.wav
+AI_INTERACTION_HISTORY.md
+**/__pycache__
+**/*.pyc
+.dockerignore
+Dockerfile

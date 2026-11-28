@@ -1,0 +1,66 @@
+{
+ "ok": true,
+ "source": "class_synthetic.mp4",
+ "duration_s": 44.21,
+ "model": "small",
+ "device": "cpu",
+ "compute_type": "int8",
+ "language": "en",
+ "language_probability": 0.998,
+ "timing_s": {
+  "extract": 0.04,
+  "model_load": 1.38,
+  "transcribe": 8.83,
+  "total": 10.28
+ },
+ "segments": [
+  {
+   "id": "seg-0001",
+   "start": 0.0,
+   "end": 4.52,
+   "text": "Hello everyone! Today we are learning how to add fractions with the same denominator."
+  },
+  {
+   "id": "seg-0002",
+   "start": 5.32,
+   "end": 10.96,
+   "text": "Here is a worked example. 1 quarter plus 2 quarters. The denominators are both 4, so"
+  },
+  {
+   "id": "seg-0003",
+   "start": 10.96,
+   "end": 16.14,
+   "text": "we keep the 4 and add the top numbers. 1 plus 2 is 3, the answer is 3 quarters."
+  },
+  {
+   "id": "seg-0004",
+   "start": 17.1,
+   "end": 20.2,
+   "text": "Now it is your turn. What is 2 fifths plus 1 fifth?"
+  },
+  {
+   "id": "seg-0005",
+   "start": 25.22,
+   "end": 26.58,
+   "text": "Is it 3 tenths?"
+  },
+  {
+   "id": "seg-0006",
+   "start": 27.3,
+   "end": 33.22,
+   "text": "Good try, but not quite. We keep the denominator, which is 5. We only add the numerators."
+  },
+  {
+   "id": "seg-0007",
+   "start": 33.22,
+   "end": 37.0,
+   "text": "2 plus 1 is 3, so the answer is 3 fifths."
+  },
+  {
+   "id": "seg-0008",
+   "start": 37.4,
+   "end": 43.52,
+   "text": "Great! Let us recap. When the bottom numbers match, add the top numbers and keep the bottom number the same."
+  }
+ ]
+}

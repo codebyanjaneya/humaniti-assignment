@@ -1,0 +1,206 @@
+import type { Citation, CriterionResult, Observation, Report } from "../types";
+import { formatTime } from "../util";
+
+interface Props {
+  report: Report;
+  onSeek: (seconds: number) => void;
+}
+
+function SeekButton({ c, onSeek }: { c: Citation; onSeek: (s: number) => void }) {
+  return (
+    <button
+      type="button"
+      className="ts-btn"
+      onClick={() => onSeek(c.play_start)}
+      aria-label={`Play the preview from ${formatTime(c.start)}, ${c.segment_id}`}
+      data-seek={c.play_start}
+    >
+      ▶ {formatTime(c.start)}–{formatTime(c.end)}
+    </button>
+  );
+}
+
+function CitationRow({ c, onSeek, example }: { c: Citation; onSeek: (s: number) => void; example?: boolean }) {
+  return (
+    <figure className="citation">
+      <figcaption>
+        <SeekButton c={c} onSeek={onSeek} />
+        <span className="seg-id">{c.segment_id}</span>
+        {example && <span className="chip subtle">example, not proof</span>}
+      </figcaption>
+      <blockquote>{c.excerpt}</blockquote>
+    </figure>
+  );
+}
+
+const KIND_LABEL = { strength: "Strength", concern: "Concern", context: "Context" } as const;
+
+function ObservationItem({ o, onSeek }: { o: Observation; onSeek: (s: number) => void }) {
+  return (
+    <li className={`obs ${o.kind}`}>
+      <div className="obs-note">
+        <span className={`chip ${o.kind}`}>{KIND_LABEL[o.kind]}</span>
+        {o.element && <span className="chip subtle">{o.element.replace("_", " ")}</span>}
+        <p>{o.note}</p>
+      </div>
+      <div className="obs-evidence">
+        <p className="label">Transcript excerpt{o.citations.length > 1 ? "s" : ""}</p>
+        {o.citations.map((c) => (
+          <CitationRow key={c.segment_id} c={c} onSeek={onSeek} />
+        ))}
+      </div>
+    </li>
+  );
+}
+
+function ScoreResult({ c }: { c: CriterionResult }) {
+  if (c.status === "insufficient_evidence") {
+    return (
+      <div className="result insufficient" data-testid="insufficient">
+        <span className="result-main">Insufficient evidence</span>
+        <span className="result-sub">Not scored and not counted in the overall rating. This is not a zero.</span>
+      </div>
+    );
+  }
+  const score = c.score ?? 0;
+  return (
+    <div className={`result scored s${score}`} data-testid="scored">
+      <span className="result-main">Score {score} of 3</span>
+      <span className="meter" aria-hidden="true">
+        {[1, 2, 3].map((n) => (
+          <span key={n} className={n <= score ? "pip on" : "pip"} />
+        ))}
+      </span>
+      <span className="result-sub">{score === 0 ? "Zero means the behaviour is absent across the transcript." : "Scored from the transcript."}</span>
+    </div>
+  );
+}
+
+function CriterionCard({ c, onSeek }: { c: CriterionResult; onSeek: (s: number) => void }) {
+  const segmentObs = c.observations.filter((o) => o.scope === "segments");
+  const wideObs = c.observations.filter((o) => o.scope === "transcript_wide");
+  return (
+    <article className="card criterion" aria-labelledby={`h-${c.criterion}`}>
+      <header>
+        <h3 id={`h-${c.criterion}`}>{c.title}</h3>
+        <ScoreResult c={c} />
+      </header>
+      {c.status === "scored" && c.anchor && (
+        <p className="anchor">
+          <span className="label">What this score means</span> {c.anchor}
+        </p>
+      )}
+      {c.status === "insufficient_evidence" && c.evidence_gap && (
+        <p className="anchor">
+          <span className="label">Why it could not be assessed</span> {c.evidence_gap}
+        </p>
+      )}
+      <p className="rationale">
+        <span className="label">Scoring model's reasoning</span> {c.rationale}
+      </p>
+      {segmentObs.length > 0 && (
+        <>
+          <h4>Observations and their evidence</h4>
+          <ul className="obs-list">
+            {segmentObs.map((o, i) => (
+              <ObservationItem key={i} o={o} onSeek={onSeek} />
+            ))}
+          </ul>
+        </>
+      )}
+      {wideObs.length > 0 && (
+        <section className="wide" aria-label="Transcript-wide findings">
+          <h4>Transcript-wide findings</h4>
+          {wideObs.map((o, i) => (
+            <div key={i} className="obs wide-obs">
+              <span className="chip wide">Transcript-wide</span>
+              <p>{o.note}</p>
+              <p className="hint">{o.scope_label}</p>
+              {o.citations.map((cit) => (
+                <CitationRow key={cit.segment_id} c={cit} onSeek={onSeek} example />
+              ))}
+            </div>
+          ))}
+        </section>
+      )}
+    </article>
+  );
+}
+
+export default function ReportView({ report, onSeek }: Props) {
+  const scored = report.criteria.filter((c) => c.status === "scored").length;
+  return (
+    <section className="report" aria-label="Assessment report">
+      <div className={`card rating r-${report.rating.toLowerCase()}`}>
+        <p className="label">Overall rating</p>
+        <p className="rating-word" data-testid="rating">
+          {report.rating}
+        </p>
+        <p className="rating-sub">
+          Mean of {scored} scored {scored === 1 ? "criterion" : "criteria"}: {report.mean_score.toFixed(2)} out of 3
+          {scored < report.criteria.length && ` (${report.criteria.length - scored} had insufficient evidence and are left out)`}
+        </p>
+        {report.provisional && (
+          <p className="hint">Provisional rubric ({report.rubric_version}); rating thresholds are provisional.</p>
+        )}
+        <p className="summary">
+          <span className="label">Summary written by the scoring model</span> {report.summary}
+        </p>
+      </div>
+
+      <div className="speech-note" role="note">
+        <strong>Speech evidence only.</strong> This assessment is based on what is said in the recording. It does not assess
+        camera, lighting, background or tone.
+      </div>
+
+      {report.criteria.map((c) => (
+        <CriterionCard key={c.criterion} c={c} onSeek={onSeek} />
+      ))}
+
+      <details className="card extras">
+        <summary>Context and review notes</summary>
+        <h4>Silence gaps (context only)</h4>
+        {report.context_signals.pauses.length === 0 ? (
+          <p>No silence of two seconds or longer was found between spoken segments.</p>
+        ) : (
+          <ul>
+            {report.context_signals.pauses.map((p) => (
+              <li key={p.after_segment}>
+                <button type="button" className="ts-btn" onClick={() => onSeek(p.start)} data-seek={p.start}>
+                  ▶ {formatTime(p.start)}
+                </button>{" "}
+                about {Math.round(p.seconds)} seconds of silence between {p.after_segment} and {p.before_segment}. The cause is
+                unknown, and it is not used in any score.
+              </li>
+            ))}
+          </ul>
+        )}
+        <h4>Not assessed</h4>
+        <ul>
+          {report.scope_notes.not_assessed.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+        <h4>Shown for context only, never decisive on their own</h4>
+        <ul>
+          {report.scope_notes.context_only_signals.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+        {report.warnings.length > 0 && (
+          <>
+            <h4>Review notes</h4>
+            <ul>
+              {report.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {report.scoring?.corrected && (
+          <p className="hint">The first scoring attempt failed validation, so a single corrected attempt was used.</p>
+        )}
+      </details>
+    </section>
+  );
+}
