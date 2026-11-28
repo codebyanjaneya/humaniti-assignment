@@ -18,6 +18,14 @@ ALLOWED = ("GROQ_API_KEY", "GROQ_MODEL", "DEEPGRAM_API_KEY", "DEEPGRAM_MODEL", "
 SECRET_FILE_PATH = "/etc/secrets/.env"
 SECRET_FILE_KEYS = ("ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY")
 _secret_status: dict = {"present": False, "readable": False, "error": None, "keys_found": [], "used": []}
+# PRIVATE diagnostic (server log only, never in /api/health): where the Anthropic key came from. No values, lengths or hashes.
+_anthropic_diag: dict = {"source": "runtime_env", "secret_file_entries": 0, "selected_line": None}
+
+
+def anthropic_key_diag() -> dict:
+    """source: runtime_env | secret_file | local_env_file; entries = ANTHROPIC_API_KEY lines in the Secret File;
+    selected_line = 1-based line number the key was read from (Secret File only)."""
+    return dict(_anthropic_diag)
 
 
 def _parse_env_lines(lines: list[str]):
@@ -49,13 +57,20 @@ def load_secret_file(path: str | None = None) -> dict:
     except OSError as e:                               # e.g. PermissionError: the file exists but cannot be read
         st["present"], st["error"] = True, type(e).__name__
     else:
-        for k, v in _parse_env_lines(text.splitlines()):
-            if k in SECRET_FILE_KEYS and v:
-                if k not in st["keys_found"]:
-                    st["keys_found"].append(k)
-                if not os.environ.get(k):              # a non-empty runtime value always wins; empty is replaced
-                    os.environ[k] = v
-                    st["used"].append(k)
+        entries = 0
+        for lineno, raw in enumerate(text.splitlines(), start=1):
+            for k, v in _parse_env_lines([raw]):
+                if k == "ANTHROPIC_API_KEY" and v:
+                    entries += 1
+                if k in SECRET_FILE_KEYS and v:
+                    if k not in st["keys_found"]:
+                        st["keys_found"].append(k)
+                    if not os.environ.get(k):          # a non-empty runtime value always wins; empty is replaced
+                        os.environ[k] = v
+                        st["used"].append(k)
+                        if k == "ANTHROPIC_API_KEY":
+                            _anthropic_diag.update(source="secret_file", selected_line=lineno)
+        _anthropic_diag["secret_file_entries"] = entries
     # "used" is cumulative for this process: the loader runs several times per request, and a later run finds the
     # variable already set, which must not erase the fact that the Secret File supplied it.
     st["used"] = sorted(set(_secret_status.get("used", [])) | set(st["used"]))
@@ -78,3 +93,5 @@ def load_env_file(path: str | None = None) -> None:
     for k, v in _parse_env_lines(lines):
         if k in ALLOWED and v and k not in os.environ:
             os.environ[k] = v
+            if k == "ANTHROPIC_API_KEY":
+                _anthropic_diag.update(source="local_env_file")

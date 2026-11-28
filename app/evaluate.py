@@ -248,7 +248,7 @@ def _scrub(text: str) -> str:
 
 
 
-from envfile import load_env_file  # noqa: E402  (shared loader; allow-listed names only)
+from envfile import load_env_file, anthropic_key_diag  # noqa: E402  (shared loader; allow-listed names only)
 
 
 _usage = threading.local()          # provider functions record token usage here; evaluate() collects it per call
@@ -302,6 +302,23 @@ def groq_call(messages: list[dict], timeout_s: float | None = None) -> str:
                           retryable=True)
 
 
+def _log_anthropic_auth_failure(e: Exception, model: str) -> None:
+    """PRIVATE one-line server-log diagnostic for a 401/403. Fixed, allow-listed fields only: HTTP status, SDK error class,
+    model id, provider request id, credential source, Secret File duplicate count and selected line number.
+    Never the key, its length or hash, headers, file contents or the response body."""
+    import re, sys
+    status = getattr(e, "status_code", None)
+    rid = getattr(e, "request_id", None)
+    rid = rid if isinstance(rid, str) and re.fullmatch(r"[A-Za-z0-9_\-]{1,80}", rid) else None
+    mdl = model if re.fullmatch(r"[A-Za-z0-9_.:/\-]{1,80}", model or "") else "?"
+    d = anthropic_key_diag()
+    entries = d.get("secret_file_entries", 0)
+    print(f"ANTHROPIC_AUTH_DIAG status={status if isinstance(status, int) else None} error_class={type(e).__name__} "
+          f"model={mdl} request_id={rid} credential_source={d.get('source')} "
+          f"secret_file_anthropic_entries={entries} duplicate_entries={entries > 1} "
+          f"selected_line={d.get('selected_line')}", file=sys.stderr, flush=True)
+
+
 def anthropic_call(messages: list[dict], timeout_s: float | None = None) -> str:
     """One Anthropic Messages call; returns the reply as JSON text. Config from the environment only.
 
@@ -345,6 +362,7 @@ def anthropic_call(messages: list[dict], timeout_s: float | None = None) -> str:
         if name == "NotFoundError":
             raise ReviewError("scorer_not_configured", f"The configured scoring model '{model}' was not found.")
         if name in ("AuthenticationError", "PermissionDeniedError"):
+            _log_anthropic_auth_failure(e, model)
             raise ReviewError("scorer_failed", f"The scoring service rejected this server's credentials ({name}).")
         retry = name in ("RateLimitError", "InternalServerError", "APIConnectionError", "OverloadedError") or \
             (getattr(e, "status_code", 0) or 0) >= 500

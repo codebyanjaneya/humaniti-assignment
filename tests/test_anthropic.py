@@ -155,4 +155,93 @@ class Config(unittest.TestCase):
         j = TestClient(M.app).get("/api/health"); h = j.json()
         self.assertEqual((h["scorer"], h["scoring_configured"]), ("anthropic", True)); self.assertNotIn("SECRET_VALUE", j.text)
 
+
+class AuthDiag(unittest.TestCase):
+    """Private 401/403 diagnostic: stubbed responses, no network. Fixed fields only, never secrets."""
+    MSGS = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "T"}]
+
+    def setUp(self):
+        import envfile
+        self.envfile = envfile
+        self.pe = mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": KEY, "ANTHROPIC_MODEL": "claude-sonnet-5-5"}, clear=True)
+        self.pe.start()
+        self.pl = mock.patch("evaluate.load_env_file"); self.pl.start()
+        self.pa = mock.patch("anthropic.Anthropic", Fake); self.pa.start()
+        self.saved = dict(envfile._anthropic_diag)
+    def tearDown(self):
+        self.envfile._anthropic_diag.clear(); self.envfile._anthropic_diag.update(self.saved)
+        self.pa.stop(); self.pl.stop(); self.pe.stop()
+
+    def _run(self, cls, code, secret_body="Bearer " + KEY + " invalid x-api-key"):
+        import io, contextlib
+        err = cls(secret_body, response=httpx.Response(code, request=REQ, headers={"request-id": "req_011FAKEID123", "x-api-key": KEY},
+                                                       text=secret_body), body={"error": secret_body})
+        Fake.reset(err); buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            with self.assertRaises(E.ReviewError) as cm:
+                E.anthropic_call(self.MSGS, 10.0)
+        return buf.getvalue(), cm.exception
+
+    def test_401_logs_status_class_model_request_id_source(self):
+        self.envfile._anthropic_diag.update(source="runtime_env", secret_file_entries=0, selected_line=None)
+        out, e = self._run(anthropic.AuthenticationError, 401)
+        self.assertIn("status=401", out); self.assertIn("error_class=AuthenticationError", out)
+        self.assertIn("model=claude-sonnet-5-5", out); self.assertIn("request_id=req_011FAKEID123", out)
+        self.assertIn("credential_source=runtime_env", out); self.assertIn("duplicate_entries=False", out)
+        self.assertEqual(e.code, "scorer_failed")
+
+    def test_403_logs_status_and_class(self):
+        out, _ = self._run(anthropic.PermissionDeniedError, 403)
+        self.assertIn("status=403", out); self.assertIn("error_class=PermissionDeniedError", out)
+
+    def test_never_logs_key_headers_or_body(self):
+        for cls, code in ((anthropic.AuthenticationError, 401), (anthropic.PermissionDeniedError, 403)):
+            out, e = self._run(cls, code)
+            for banned in (KEY, "FAKE_TEST_KEY", "x-api-key", "Bearer", "invalid x-api-key", "sk-ant"):
+                self.assertNotIn(banned, out); self.assertNotIn(banned, e.message)
+            self.assertEqual(len(out.strip().splitlines()), 1)          # one line, fixed fields
+
+    def test_missing_request_id_and_malformed_id_are_none(self):
+        import io, contextlib
+        err = anthropic.AuthenticationError("x", response=httpx.Response(401, request=REQ), body=None)
+        Fake.reset(err); buf = io.StringIO()
+        with contextlib.redirect_stderr(buf), self.assertRaises(E.ReviewError): E.anthropic_call(self.MSGS, 10.0)
+        self.assertIn("request_id=None", buf.getvalue())
+        err = anthropic.AuthenticationError("x", response=httpx.Response(401, request=REQ, headers={"request-id": "bad id\nsk-ant-leak"}), body=None)
+        Fake.reset(err); buf = io.StringIO()
+        with contextlib.redirect_stderr(buf), self.assertRaises(E.ReviewError): E.anthropic_call(self.MSGS, 10.0)
+        self.assertIn("request_id=None", buf.getvalue()); self.assertNotIn("leak", buf.getvalue())
+
+    def test_other_errors_do_not_emit_the_auth_diag(self):
+        import io, contextlib
+        Fake.reset(status_err(anthropic.RateLimitError, 429)); buf = io.StringIO()
+        with contextlib.redirect_stderr(buf), self.assertRaises(E.ReviewError): E.anthropic_call(self.MSGS, 10.0)
+        self.assertNotIn("ANTHROPIC_AUTH_DIAG", buf.getvalue())
+
+    def _secret(self, text, env=None):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, env or {}, clear=False):
+            os.environ.pop("ANTHROPIC_API_KEY", None) if env is None else None
+            f = Path(td) / ".env"; f.write_text(text)
+            self.envfile._anthropic_diag.update(source="runtime_env", secret_file_entries=0, selected_line=None)
+            self.envfile.load_secret_file(str(f))
+            return self.envfile.anthropic_key_diag()
+
+    def test_secret_file_duplicate_entries_and_selected_line(self):
+        d = self._secret("# c\nDEEPGRAM_API_KEY=d\nANTHROPIC_API_KEY=old\nANTHROPIC_API_KEY=new\n")
+        self.assertEqual((d["source"], d["secret_file_entries"], d["selected_line"]), ("secret_file", 2, 3))
+
+    def test_secret_file_single_entry(self):
+        d = self._secret("ANTHROPIC_API_KEY=only\n")
+        self.assertEqual((d["source"], d["secret_file_entries"], d["selected_line"]), ("secret_file", 1, 1))
+
+    def test_runtime_env_wins_and_source_stays_runtime(self):
+        d = self._secret("ANTHROPIC_API_KEY=fromfile\n", env={"ANTHROPIC_API_KEY": "runtime"})
+        self.assertEqual((d["source"], d["selected_line"]), ("runtime_env", None))
+
+    def test_health_is_unchanged(self):
+        st = self.envfile.secret_file_status()
+        self.assertEqual(set(st), {"present", "readable", "error", "keys_found", "used"})
+
+
 if __name__ == "__main__": unittest.main(verbosity=2)
