@@ -107,6 +107,29 @@ class T(unittest.TestCase):
             with self.assertRaises(E.ReviewError) as cm: E.groq_call([])
         self.assertNotIn("gsk_FAKE_TEST_KEY_123", cm.exception.message); self.assertEqual(cm.exception.code, "scorer_failed")
 
+    def _groq_kwargs(self, extra_env):
+        seen = {}
+        class FakeGroq:
+            def __init__(self, **kw): self.chat = type("C", (), {"completions": self})()
+            def create(self, **kw):
+                seen.update(kw)
+                return type("R", (), {"usage": None, "choices": [type("X", (), {"message": type("M", (), {"content": "{}"})()})()]})()
+        env = {"GROQ_API_KEY": "gsk_FAKE_TEST_KEY_123", "GROQ_MODEL": "m", **extra_env}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("evaluate.load_env_file"), mock.patch("groq.Groq", FakeGroq):
+            E.groq_call([{"role": "user", "content": "x"}])
+        return seen
+    def test_groq_defaults_send_no_reasoning_or_cap(self):
+        kw = self._groq_kwargs({})
+        self.assertNotIn("reasoning_effort", kw); self.assertNotIn("max_completion_tokens", kw)
+        self.assertEqual(kw["response_format"], {"type": "json_object"})
+    def test_groq_optional_effort_and_cap_are_sent(self):
+        kw = self._groq_kwargs({"GROQ_REASONING_EFFORT": "Low", "GROQ_MAX_COMPLETION_TOKENS": "3000"})
+        self.assertEqual((kw["reasoning_effort"], kw["max_completion_tokens"]), ("low", 3000))
+    def test_groq_bad_effort_or_cap_is_a_config_error(self):
+        for env in ({"GROQ_REASONING_EFFORT": "max"}, {"GROQ_MAX_COMPLETION_TOKENS": "abc"}, {"GROQ_MAX_COMPLETION_TOKENS": "10"}):
+            with self.assertRaises(E.ReviewError) as cm: self._groq_kwargs(env)
+            self.assertEqual(cm.exception.code, "scorer_not_configured")
+
 class Grounding(unittest.TestCase):
     def zero_practice(self, **o):
         d = good()

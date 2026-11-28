@@ -17,7 +17,7 @@ RUN npm run build
 # ---- 2. runtime ------------------------------------------------------------------------------
 FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
-    CLOUD_ONLY=true SCORER=anthropic ANTHROPIC_MODEL=claude-sonnet-5-5 GROQ_MODEL=openai/gpt-oss-120b MAX_UPLOAD_MB=200
+    CLOUD_ONLY=true SCORER=anthropic ANTHROPIC_MODEL=claude-sonnet-5-5 GROQ_MODEL=openai/gpt-oss-120b GROQ_REASONING_EFFORT=low GROQ_MAX_COMPLETION_TOKENS=3000 MAX_UPLOAD_MB=200
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/*

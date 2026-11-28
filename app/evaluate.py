@@ -7,7 +7,7 @@ Trust boundary:
     timestamps. The model never supplies a displayed quote or timestamp.
   * Python computes the overall rating from rubric.py. The model never supplies it.
 
-Configuration (server-side environment only): SCORER=groq|anthropic (default groq); GROQ_API_KEY, GROQ_MODEL;
+Configuration (server-side environment only): SCORER=groq|anthropic (default groq); GROQ_API_KEY, GROQ_MODEL; optional GROQ_REASONING_EFFORT (low|medium|high) and GROQ_MAX_COMPLETION_TOKENS (both unset by default = provider defaults);
 ANTHROPIC_API_KEY, ANTHROPIC_MODEL, ANTHROPIC_MAX_OUTPUT_TOKENS, ANTHROPIC_EFFORT.
 Keys are never printed, logged or placed in error messages.
 """
@@ -286,9 +286,20 @@ def groq_call(messages: list[dict], timeout_s: float | None = None) -> str:
         raise ReviewError("scorer_not_configured", "Scoring is not configured: GROQ_MODEL is not set on the server.")
     try:
         from groq import APITimeoutError, Groq
+        extra: dict = {}
+        effort = (os.environ.get("GROQ_REASONING_EFFORT") or "").strip().lower()
+        if effort:
+            if effort not in ("low", "medium", "high"):
+                raise ReviewError("scorer_not_configured", "Scoring is misconfigured: GROQ_REASONING_EFFORT must be low, medium or high.")
+            extra["reasoning_effort"] = effort
+        cap = (os.environ.get("GROQ_MAX_COMPLETION_TOKENS") or "").strip()
+        if cap:
+            if not cap.isdigit() or int(cap) < 256:
+                raise ReviewError("scorer_not_configured", "Scoring is misconfigured: GROQ_MAX_COMPLETION_TOKENS must be a number of at least 256.")
+            extra["max_completion_tokens"] = int(cap)
         resp = Groq(api_key=key, max_retries=0).chat.completions.create(   # max_retries=0: the deadline is strict
             model=model, messages=messages, temperature=0,
-            response_format={"type": "json_object"}, timeout=timeout_s)
+            response_format={"type": "json_object"}, timeout=timeout_s, **extra)
         u = getattr(resp, "usage", None)
         _usage.last = {"provider": "groq", "model": model, "input_tokens": getattr(u, "prompt_tokens", None),
                        "output_tokens": getattr(u, "completion_tokens", None)}
