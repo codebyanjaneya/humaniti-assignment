@@ -109,3 +109,7 @@ video { width: 100%; border-radius: 8px; background: #000; max-height: 260px; }
 .radio .hint { display: block; margin: 0; }
 .transcriber-fixed { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 0; }
 .transcriber-fixed .hint { display: inline; }
+
+.sampling-note { background: var(--warn-bg); border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 8px; padding: 10px 14px; margin: 12px 0 0; max-width: 68ch; }
+.sampling-note p { margin: 0 0 8px; } .sampling-ranges { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 !important; }
+.coverage-flag { margin: 6px 0 0; font-weight: 600; color: var(--warn); max-width: 34ch; }

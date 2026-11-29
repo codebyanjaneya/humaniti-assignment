@@ -248,7 +248,7 @@ export default function App() {
         </div>
       )}
 
-      {done && report && <RatingBand report={report} transcribedWith={usedTranscription} bandRef={bandRef} />}
+      {done && report && <RatingBand report={report} transcribedWith={usedTranscription} bandRef={bandRef} onSeek={seek} />}
 
       {compact && previewUrl && (
         <div className="preview-dock">
