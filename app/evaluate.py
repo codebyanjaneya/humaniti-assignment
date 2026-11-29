@@ -615,18 +615,22 @@ def _request_fits(messages: list[dict], lim: dict | None, cap: float) -> bool:
 
 
 def _wait_for_token_window(calls: list[dict], messages: list[dict], lim: dict | None, cap: float,
-                           deadline_s: float, clock, start: float, sleep) -> bool:
+                           deadline_s: float, clock, start: float, sleep, first_n: int | None = None) -> bool:
     """Prepare a correction call under a per-minute token limit. It re-sends the whole prompt, so (1) if the request alone
     would exceed the limit it can never succeed (HTTP 413), and this returns False; (2) if it would exceed the limit together
     with the first call within the same minute (HTTP 429), wait for the window to clear, as long as the shared deadline allows.
     Returns True when the correction call may be made."""
     if lim is None:
         return True
-    need = SP.est_tokens(sum(len(m["content"]) for m in messages)) + cap
-    if need > lim["limit"] - 150:                                # cannot fit even on its own
-        return False
     first = calls[0] if calls else {}
     u = first.get("usage") or {}
+    first_in = u.get("input_tokens")
+    if first_in and first_n is not None:      # calibrate on the first call's MEASURED input, estimate only what was added
+        need = first_in + SP.est_tokens(sum(len(m["content"]) for m in messages[first_n:])) + cap
+    else:
+        need = SP.est_tokens(sum(len(m["content"]) for m in messages)) + cap
+    if need > lim["limit"] - 150:                                # cannot fit even on its own
+        return False
     used = (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0)
     if used + need <= lim["limit"]:
         return True
@@ -723,13 +727,18 @@ def _finish(raw1, tr, full, sampled, messages, call, calls, lim, cap, deadline_s
         # The full correction echoes the previous reply and lists every segment ID. Under a per-minute token limit it
         # may not fit, so fall back to a compact one (no echo, no ID list); if that does not fit either it fails below.
         corr = [{"role": "assistant", "content": raw1}, _correction_message(e1, tr)]
-        if not _request_fits(messages + corr, lim, cap):
+        # A correction rewrites a report that already exists, so it needs only the smaller (sampled) completion cap; that also
+        # keeps a short clip's correction inside the per-minute window without waiting.
+        corr_cap = min(cap, lim["sampled_cap"]) if lim else cap
+        if not _request_fits(messages + corr, lim, corr_cap):
             corr = [_correction_message(e1, tr, compact=True)]
-        if not _wait_for_token_window(calls, messages + corr, lim, cap, deadline_s, clock, start, sleep):
+        if not _wait_for_token_window(calls, messages + corr, lim, corr_cap, deadline_s, clock, start, sleep, first_n=len(messages)):
             raise ReviewError("scoring_failed_after_correction",
                               "The scorer's first report was invalid, and a corrected attempt would not fit the scoring service's "
                               "token limit. Please try again.", retryable=True,
                               details={"first_error": {"code": e1.code, "message": e1.message}, "calls": calls})
+        if lim:
+            _req.cap = int(corr_cap)
         try:
             raw2 = call(messages + corr)
         except ReviewError as e:

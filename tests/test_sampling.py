@@ -200,7 +200,7 @@ class CorrectionWait(unittest.TestCase):
     def test_a_correction_too_large_for_the_limit_is_never_sent(self):
         n = [0]
         def model(m, to=None):
-            n[0] += 1; E._usage.last = {"provider": "groq", "model": "m", "input_tokens": 100, "output_tokens": 100}
+            n[0] += 1; E._usage.last = {"provider": "groq", "model": "m", "input_tokens": 3000, "output_tokens": 100}   # measured input of the first call
             return "not json"
         with mock.patch.dict(os.environ, {"SCORER": "groq", "GROQ_MAX_COMPLETION_TOKENS": "2200", "GROQ_TPM_LIMIT": "4000"}):
             with self.assertRaises(E.ReviewError) as cm:
@@ -208,6 +208,22 @@ class CorrectionWait(unittest.TestCase):
         self.assertEqual(n[0], 1)                                                # a 413 would have followed; it was not attempted
         self.assertEqual(cm.exception.code, "scoring_failed_after_correction")
         self.assertIn("token limit", cm.exception.message)
+
+    def test_a_short_clips_correction_does_not_wait(self):
+        """Measured case: first call 1,726 in + 701 out; the correction (smaller cap) fits the same minute, so no 55 s wait."""
+        rep, sleeps = self.run_case("groq", used=(1726, 701))
+        self.assertEqual(sleeps, []); self.assertTrue(rep["scoring"]["corrected"])
+
+    def test_the_correction_uses_the_smaller_completion_cap(self):
+        caps = []
+        def model(m, to=None):
+            caps.append(getattr(E._req, "cap", None)); E._usage.last = {"provider": "groq", "model": "m", "input_tokens": 1700, "output_tokens": 700}
+            return "not json" if len(caps) == 1 else json.dumps(report_citing(["seg-0003"]))
+        env = {"SCORER": "groq", "GROQ_MAX_COMPLETION_TOKENS": "3000", "GROQ_SAMPLED_MAX_COMPLETION_TOKENS": "2200", "GROQ_TPM_LIMIT": "8000"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("evaluate.load_env_file"):
+            E.evaluate(long_tr(20), call_model=model, sleep=lambda x: None)
+        self.assertEqual(caps, [None, 2200])                     # first call: the existing cap from the environment; correction: 2200
+        self.assertIsNone(getattr(E._req, "cap", None))
 
     def test_full_correction_is_used_when_it_fits(self):
         n = []
