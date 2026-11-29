@@ -15,3 +15,7 @@ data/
 baselines/
 submission/
 !.env.example
+
+# Firebase CLI local state
+frontend/.firebase/
+frontend/.firebaserc
