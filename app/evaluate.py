@@ -23,6 +23,7 @@ from typing import Callable, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 import rubric as R
+import sampling as SP
 
 Criterion = Literal["explanation_clarity", "practice_and_checks",
                     "responsiveness_feedback", "lesson_structure"]
@@ -155,13 +156,21 @@ def pauses(tr: dict) -> list[dict]:
 
 
 def transcript_for_model(tr: dict) -> str:
-    """Segment IDs and text only. No timestamps, so the model has none to repeat."""
-    by_after = {p["after_segment"]: p for p in pauses(tr)}
+    """Segment IDs and text only. No timestamps, so the model has none to repeat. For a sampled transcript a neutral
+    marker line shows where parts of the lesson are not shown (without saying how long they are)."""
+    orig = (tr.get("sampling") or {}).get("orig_index")
+    by_after = {p["after_segment"]: p for p in pauses(tr)} if not orig else {}
     lines = []
-    for s in tr["segments"]:
-        lines.append(f"[{s['id']}] {s['text']}")
-        if s["id"] in by_after:
-            lines.append(f"(silence of about {by_after[s['id']]['seconds']:.0f} seconds follows; "
+    prev = None
+    for s_ in tr["segments"]:
+        if orig is not None:
+            idx = orig[s_["id"]]
+            if prev is not None and idx != prev + 1:
+                lines.append("(a part of the lesson is not shown here)")
+            prev = idx
+        lines.append(f"[{s_['id']}] {s_['text']}")
+        if s_["id"] in by_after:
+            lines.append(f"(silence of about {by_after[s_['id']]['seconds']:.0f} seconds follows; "
                          "context only, cause unknown)")
     return "\n".join(lines)
 
@@ -177,6 +186,14 @@ def coverage(tr: dict) -> dict:
 
 def _yn(v) -> str:
     return "unknown" if v is None else ("yes" if v else "no")
+
+
+SAMPLED_NOTICE = (
+    "IMPORTANT: this is a SAMPLE of a longer lesson. Only the parts shown below were reviewed; a line reading "
+    "'(a part of the lesson is not shown here)' marks each omission. Judge only what is shown. Do not claim that anything "
+    "is absent from the lesson as a whole: use no transcript_wide observation. A missing element may be reported only as "
+    "absent from a part that is shown and where it would be expected. If a criterion cannot be judged from the parts "
+    "shown, set it to insufficient_evidence.\n\n")
 
 
 def build_prompt(tr: dict) -> list[dict]:
@@ -234,7 +251,8 @@ Return ONLY JSON of this shape:
             {"role": "user", "content": (
                 f"Coverage: transcript begins near the start of the recording: {_yn(coverage(tr)['starts_near_beginning'])}; "
                 f"ends near the end of the recording: {_yn(coverage(tr)['ends_near_end'])}.\n\n"
-                "Transcript:\n" + transcript_for_model(tr))}]
+                + (SAMPLED_NOTICE if tr.get("sampling") else "")
+                + "Transcript:\n" + transcript_for_model(tr))}]
 
 
 # ---------------- model call ----------------
@@ -251,6 +269,7 @@ def _scrub(text: str) -> str:
 from envfile import load_env_file, anthropic_key_diag  # noqa: E402  (shared loader; allow-listed names only)
 
 
+_req = threading.local()            # evaluate() sets a per-request completion cap here for SAMPLED requests only
 _usage = threading.local()          # provider functions record token usage here; evaluate() collects it per call
 
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
@@ -292,7 +311,7 @@ def groq_call(messages: list[dict], timeout_s: float | None = None) -> str:
             if effort not in ("low", "medium", "high"):
                 raise ReviewError("scorer_not_configured", "Scoring is misconfigured: GROQ_REASONING_EFFORT must be low, medium or high.")
             extra["reasoning_effort"] = effort
-        cap = (os.environ.get("GROQ_MAX_COMPLETION_TOKENS") or "").strip()
+        cap = str(getattr(_req, "cap", None) or os.environ.get("GROQ_MAX_COMPLETION_TOKENS") or "").strip()   # sampled requests override
         if cap:
             if not cap.isdigit() or int(cap) < 256:
                 raise ReviewError("scorer_not_configured", "Scoring is misconfigured: GROQ_MAX_COMPLETION_TOKENS must be a number of at least 256.")
@@ -479,7 +498,8 @@ def rationale_warnings(model_report: ModelReport) -> list[str]:
     return out
 
 
-def build_report(model_report: ModelReport, tr: dict) -> dict:
+def build_report(model_report: ModelReport, tr: dict, full: dict | None = None) -> dict:
+    full = full or tr                      # context signals describe the whole recording, citations only what was shown
     observations = resolve_citations(model_report, tr)
     scores = {c.criterion: (c.score if c.status == "scored" else None) for c in model_report.criteria}
     try:
@@ -507,39 +527,153 @@ def build_report(model_report: ModelReport, tr: dict) -> dict:
                      "clearly supports it (the transcript has no speaker labels)"
                      for o in observations if o["role_wording"]],
         "context_signals": {   # context only; not used in the rating
-            "pauses": pauses(tr),
-            "segments": len(tr["segments"]),
-            "speech_seconds": round(sum(s["end"] - s["start"] for s in tr["segments"]), 1),
+            "pauses": pauses(full),
+            "segments": len(full["segments"]),
+            "speech_seconds": round(sum(s["end"] - s["start"] for s in full["segments"]), 1),
             "note": "No speaker labels are available; pauses, talk ratio and camera state are not scored.",
         },
     }
 
 
-def _correction_message(err: ReviewError, tr: dict) -> dict:
-    ids = ", ".join(x["id"] for x in tr["segments"])
+def _correction_message(err: ReviewError, tr: dict, compact: bool = False) -> dict:
+    """The follow-up that asks for a corrected report. `compact` (token-limited providers) leaves out the list of every
+    segment ID, because the prompt already shows them and the list alone could push the request over the limit."""
     where = (f"The problem is in: {err.offender}.\n" if err.offender else "")
+    ids = ("Cite only segment IDs that appear in the transcript shown above. " if compact
+           else f"Cite only these segment IDs: {', '.join(x['id'] for x in tr['segments'])}. ")
     return {"role": "user", "content": (
         f"Your previous report was rejected by validation: {err.message}\n{where}"
         "Return the COMPLETE corrected JSON report: all four criteria and ALL observations, not only the one that was wrong. "
         "Keep each observation to one narrow claim that cites only the segments needed (at most 4), and give every scored "
         "criterion its own supported observation (or an allowed transcript-wide finding), following every rule in the "
-        f"instructions, for the same transcript. Cite only these segment IDs: {ids}. Return only JSON.")}
+        f"instructions, for the same transcript. {ids}Return only JSON.")}
 
 
-def _validate(raw: str, tr: dict) -> dict:
-    return build_report(parse_model_output(raw), tr)
+def _validate(raw: str, tr: dict, full: dict | None = None) -> dict:
+    mr = parse_model_output(raw)
+    if tr.get("sampling"):
+        for i, o in enumerate(mr.observations):
+            if o.scope == "transcript_wide":
+                err = ReviewError("invalid_scorer_output",
+                                  "A transcript-wide observation is not allowed because only parts of the lesson were reviewed; "
+                                  "report a concern only for a shown part, or use insufficient_evidence.")
+                err.offender = f"observation #{i + 1} (criterion '{o.criterion}') is transcript-wide"
+                raise err
+    return build_report(mr, tr, full)
+
+
+TPM_MARGIN = 400              # tokens kept free under the per-minute limit for a SAMPLED request
+FULL_MARGIN = 250             # smaller margin when deciding that the COMPLETE request fits (its estimate is tighter)
+DEFAULT_GROQ_TPM = 8000       # Groq free tier, openai/gpt-oss-120b (measured from rate-limit headers)
+DEFAULT_FULL_CAP = 3000       # the existing full-transcript completion cap (cloud image default)
+DEFAULT_SAMPLED_CAP = 2200    # completion cap for sampled requests, leaving room for transcript
+FULL_FIT_CHARS_PER_TOKEN = 3.8   # measured 3.9 on a complete 10-minute prompt; used only to decide that a request fits
+
+
+def _num(name: str, default: float) -> float | None:
+    try:
+        return float(os.environ.get(name) or default)
+    except ValueError:
+        return None
+
+
+def token_limits() -> dict | None:
+    """Per-minute token limit and completion caps for the active provider, or None when no such limit applies (Anthropic).
+    Groq counts input plus the requested completion tokens against its per-minute limit."""
+    if scorer_provider() != "groq":
+        return None
+    load_env_file()
+    limit, full_cap, sampled_cap = (_num("GROQ_TPM_LIMIT", DEFAULT_GROQ_TPM), _num("GROQ_MAX_COMPLETION_TOKENS", DEFAULT_FULL_CAP),
+                                    _num("GROQ_SAMPLED_MAX_COMPLETION_TOKENS", DEFAULT_SAMPLED_CAP))
+    if None in (limit, full_cap, sampled_cap):
+        return None
+    return {"limit": limit, "full_cap": full_cap, "sampled_cap": sampled_cap}
+
+
+def sampling_budget() -> float | None:
+    """Estimated TRANSCRIPT tokens that fit one SAMPLED request (system prompt + sampled notice + transcript + sampled cap
+    + margin <= limit), or None when no per-minute limit applies."""
+    lim = token_limits()
+    if lim is None:
+        return None
+    system_chars = len(build_prompt({"segments": [{"id": "seg-0001", "start": 0.0, "end": 1.0, "text": "x"}], "duration_s": 1.0})[0]["content"])
+    system_chars += len(SAMPLED_NOTICE) + 160                      # sampled notice and the coverage line
+    return max(500.0, lim["limit"] - lim["sampled_cap"] - TPM_MARGIN - SP.est_tokens(system_chars))
+
+
+def _full_request_fits(tr: dict, lim: dict) -> bool:
+    """Does the COMPLETE request (whole transcript, existing completion cap) fit the per-minute limit?"""
+    chars = sum(len(m["content"]) for m in build_prompt(tr))
+    return chars / FULL_FIT_CHARS_PER_TOKEN + lim["full_cap"] <= lim["limit"] - FULL_MARGIN
+
+
+def _request_fits(messages: list[dict], lim: dict | None, cap: float) -> bool:
+    """Can this request be sent at all under the per-minute token limit (input + requested output)?"""
+    if lim is None:
+        return True
+    return SP.est_tokens(sum(len(m["content"]) for m in messages)) + cap <= lim["limit"] - 150
+
+
+def _wait_for_token_window(calls: list[dict], messages: list[dict], lim: dict | None, cap: float,
+                           deadline_s: float, clock, start: float, sleep) -> bool:
+    """Prepare a correction call under a per-minute token limit. It re-sends the whole prompt, so (1) if the request alone
+    would exceed the limit it can never succeed (HTTP 413), and this returns False; (2) if it would exceed the limit together
+    with the first call within the same minute (HTTP 429), wait for the window to clear, as long as the shared deadline allows.
+    Returns True when the correction call may be made."""
+    if lim is None:
+        return True
+    need = SP.est_tokens(sum(len(m["content"]) for m in messages)) + cap
+    if need > lim["limit"] - 150:                                # cannot fit even on its own
+        return False
+    first = calls[0] if calls else {}
+    u = first.get("usage") or {}
+    used = (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0)
+    if used + need <= lim["limit"]:
+        return True
+    wait = max(0.0, 61.0 - (clock() - start))                       # the first call began at `start`
+    if wait > 0:
+        if (deadline_s - (clock() - start)) > wait + 20:
+            sleep(wait)
+        else:
+            return False                                         # the shared deadline cannot absorb the wait
+    return True
+
+
+def _too_large(e: Exception) -> bool:
+    m = str(getattr(e, "message", e))
+    return "413" in m or "Request too large" in m
 
 
 def evaluate(tr: dict, call_model: Callable[..., str] = score_call,
-             deadline_s: float = R.SCORING_DEADLINE_SECONDS, clock: Callable[[], float] = time.monotonic) -> dict:
+             deadline_s: float = R.SCORING_DEADLINE_SECONDS, clock: Callable[[], float] = time.monotonic,
+             token_budget: float | None = None, sleep: Callable[[float], None] = time.sleep) -> dict:
     """Score a transcript from app/transcribe.py. Raises ReviewError.
 
     Flow: one model call. If the OUTPUT fails validation (invalid_scorer_output / unknown_citation), make ONE
     correction call with the same transcript and the specific error, then revalidate the whole report.
     Both calls share one deadline. Configuration, input and legitimate-result errors never trigger a correction.
     `call_model(messages, timeout_s)` is injectable for tests.
+
+    Per-minute token limits (Groq): when the COMPLETE request fits, nothing changes (whole transcript, existing completion
+    cap). Otherwise the transcript is sampled within a token budget, the SAMPLED completion cap is used for that request,
+    and the report discloses what was reviewed. If the provider still refuses a complete request as too large, it is
+    retried once as a sample.
     """
     check_transcript(tr)
+    full = tr
+    lim = token_limits()
+    sampled = None
+    cap = lim["full_cap"] if lim else 0.0
+    if token_budget is not None:                                    # explicit budget (tests, tools)
+        sampled = SP.select(tr, token_budget)
+        if sampled and lim:
+            cap = lim["sampled_cap"]
+    elif lim is not None and not _full_request_fits(tr, lim):
+        sampled = SP.select(tr, sampling_budget())
+        cap = lim["sampled_cap"]
+    if sampled:
+        tr = sampled
+    _req.cap = int(cap) if (sampled and lim) else None
     start = clock()
     calls: list[dict] = []
 
@@ -559,21 +693,50 @@ def evaluate(tr: dict, call_model: Callable[..., str] = score_call,
             calls.append(entry)
 
     messages = build_prompt(tr)
-    raw1 = call(messages)
+    try:
+        try:
+            raw1 = call(messages)
+        except ReviewError as e0:
+            # A complete request the provider still calls too large: retry once as a sample (never for an already sampled one).
+            if lim is not None and not sampled and _too_large(e0):
+                sampled = SP.select(tr, sampling_budget())      # None if the whole transcript fits the sampled budget
+                cap = lim["sampled_cap"]; _req.cap = int(cap)    # the smaller completion cap alone may be enough
+                if sampled:
+                    tr = sampled
+                messages = build_prompt(tr)
+                raw1 = call(messages)
+            else:
+                raise
+        return _finish(raw1, tr, full, sampled, messages, call, calls, lim, cap, deadline_s, clock, start, sleep)
+    finally:
+        _req.cap = None
+
+
+def _finish(raw1, tr, full, sampled, messages, call, calls, lim, cap, deadline_s, clock, start, sleep) -> dict:
     first_error: ReviewError | None = None
     try:
-        report = _validate(raw1, tr)
+        report = _validate(raw1, tr, full)
     except ReviewError as e1:
         if e1.code not in RETRYABLE_OUTPUT_CODES:
             raise                                   # e.g. insufficient_evidence is a real result, not a retry case
         first_error = e1
+        # The full correction echoes the previous reply and lists every segment ID. Under a per-minute token limit it
+        # may not fit, so fall back to a compact one (no echo, no ID list); if that does not fit either it fails below.
+        corr = [{"role": "assistant", "content": raw1}, _correction_message(e1, tr)]
+        if not _request_fits(messages + corr, lim, cap):
+            corr = [_correction_message(e1, tr, compact=True)]
+        if not _wait_for_token_window(calls, messages + corr, lim, cap, deadline_s, clock, start, sleep):
+            raise ReviewError("scoring_failed_after_correction",
+                              "The scorer's first report was invalid, and a corrected attempt would not fit the scoring service's "
+                              "token limit. Please try again.", retryable=True,
+                              details={"first_error": {"code": e1.code, "message": e1.message}, "calls": calls})
         try:
-            raw2 = call(messages + [{"role": "assistant", "content": raw1}, _correction_message(e1, tr)])
+            raw2 = call(messages + corr)
         except ReviewError as e:
             e.details = {**(e.details or {}), "first_error": {"code": e1.code, "message": e1.message}}
             raise
         try:
-            report = _validate(raw2, tr)
+            report = _validate(raw2, tr, full)
         except ReviewError as e2:
             if e2.code not in RETRYABLE_OUTPUT_CODES:
                 raise
@@ -583,6 +746,7 @@ def evaluate(tr: dict, call_model: Callable[..., str] = score_call,
                 retryable=True,
                 details={"first_error": {"code": e1.code, "message": e1.message},
                          "second_error": {"code": e2.code, "message": e2.message}, "calls": calls})
+    report["sampling"] = SP.describe(sampled, full)
     report["timing_s"] = {"scoring": round(clock() - start, 2), "model_calls": [c["call_s"] for c in calls]}
     usage = [c.get("usage") for c in calls]
     first_usage = next((u for u in usage if u), None)

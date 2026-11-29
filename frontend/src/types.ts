@@ -37,6 +37,16 @@ export interface Pause {
   seconds: number;
 }
 
+export interface Sampling {
+  sampled: boolean;
+  reviewed_ranges?: { start: number; end: number; segments: number }[];
+  reviewed_seconds?: number;
+  total_seconds?: number;
+  reviewed_fraction?: number | null;
+  reviewed_segments?: number;
+  total_segments?: number;
+}
+
 export interface Report {
   ok: true;
   provisional: boolean;
@@ -49,6 +59,7 @@ export interface Report {
   scope_notes: { not_assessed: string[]; context_only_signals: string[] };
   context_signals: { pauses: Pause[]; segments: number; speech_seconds: number; note: string };
   scoring?: { calls: number; corrected: boolean };
+  sampling?: Sampling;
 }
 
 export interface ApiErrorBody {

@@ -139,7 +139,29 @@ function CriterionCard({ c, onSeek }: { c: CriterionResult; onSeek: (s: number) 
 }
 
 /** Full-width band: rating, summary and the one speech-only scope note. The inner box aligns with the page content. */
-export function RatingBand({ report, transcribedWith, bandRef }: { report: Report; transcribedWith: string | null; bandRef?: Ref<HTMLElement> }) {
+function SamplingNotice({ sampling, onSeek }: { sampling: NonNullable<Report["sampling"]>; onSeek?: (s: number) => void }) {
+  const ranges = sampling.reviewed_ranges ?? [];
+  const pct = sampling.reviewed_fraction != null ? Math.round(sampling.reviewed_fraction * 100) : null;
+  return (
+    <div className="sampling-note" role="note" data-testid="sampling-note">
+      <p>
+        <strong>Scored from parts of this recording.</strong> To fit the scoring service's limit, only{" "}
+        {formatTime(sampling.reviewed_seconds ?? 0)} of {formatTime(sampling.total_seconds ?? 0)}
+        {pct !== null ? ` (${pct}%)` : ""} was reviewed, in {ranges.length} part{ranges.length === 1 ? "" : "s"}. Every observation cites one of
+        these parts; nothing outside them was assessed, so the rating describes the reviewed parts only. Times below are positions in the full recording.
+      </p>
+      <p className="sampling-ranges">
+        {ranges.map((r) => (
+          <button key={r.start} type="button" className="ts-btn" onClick={() => onSeek?.(r.start)} data-seek={r.start} aria-label={`Play the preview from ${formatTime(r.start)}`}>
+            ▶ {formatTime(r.start)}–{formatTime(r.end)}
+          </button>
+        ))}
+      </p>
+    </div>
+  );
+}
+
+export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { report: Report; transcribedWith: string | null; bandRef?: Ref<HTMLElement>; onSeek?: (s: number) => void }) {
   const scored = report.criteria.filter((c) => c.status === "scored").length;
   return (
     <section ref={bandRef} tabIndex={-1} className={`band band-rating r-${report.rating.toLowerCase()}`} aria-label="Overall rating" data-testid="rating-band">
@@ -153,12 +175,21 @@ export function RatingBand({ report, transcribedWith, bandRef }: { report: Repor
             Mean of {scored} scored {scored === 1 ? "criterion" : "criteria"}: {report.mean_score.toFixed(2)} out of 3
             {scored < report.criteria.length && ` (${report.criteria.length - scored} had insufficient evidence and are left out)`}
           </p>
+          {report.sampling?.sampled ? (
+            <p className="coverage-flag" data-testid="coverage-flag">
+              Rating based on sampled portions of the recording, not the whole class
+              {report.sampling.reviewed_fraction != null ? ` (${Math.round(report.sampling.reviewed_fraction * 100)}% reviewed)` : ""}.
+            </p>
+          ) : (
+            report.sampling && <p className="hint" data-testid="coverage-flag">Reviewed the whole recording.</p>
+          )}
           {report.provisional && <p className="hint">Provisional rubric ({report.rubric_version}); rating thresholds are provisional.</p>}
         </div>
         <div className="rating-body">
           <p className="summary prose">
             <span className="label">Summary written by the scoring model</span> {report.summary}
           </p>
+          {report.sampling?.sampled && <SamplingNotice sampling={report.sampling} onSeek={onSeek} />}
           <p className="speech-note" role="note">
             <strong>Speech evidence only.</strong> This assessment is based on what is said in the recording. It does not assess camera,
             lighting, background or tone, and it cannot tell who is speaking.
