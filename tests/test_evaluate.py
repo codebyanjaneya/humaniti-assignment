@@ -1,5 +1,5 @@
 """Local validation tests: canned model output only. No network, no API key, no paid calls."""
-import json, os, sys, unittest
+import importlib.util, json, os, sys, unittest
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
@@ -209,6 +209,7 @@ class StructureEvidence(unittest.TestCase):
         self.assertFalse(E.coverage(cut)["ends_near_end"])
         self.assertIsNone(E.coverage({"segments": TR["segments"]})["ends_near_end"])
         self.assertIn("ends near the end of the recording: no", E.build_prompt(cut)[1]["content"])
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'numpy is not installed in the cloud-only image')
     def test_report_is_json_serialisable_with_numpy_values(self):
         import numpy as np
         tr = json.loads(json.dumps(TR)); tr["segments"][0]["start"] = np.float64(0.0); tr["duration_s"] = np.float64(TR["duration_s"])

@@ -17,7 +17,7 @@ class Base(unittest.TestCase):
         pe = mock.patch.dict(os.environ, {}, clear=True); pe.start(); self.addCleanup(pe.stop)
         pp = mock.patch.object(envfile, "SECRET_FILE_PATH", str(self.path)); pp.start(); self.addCleanup(pp.stop)
         pa = mock.patch.object(envfile, "ALLOWED", ()); pa.start(); self.addCleanup(pa.stop)   # never read the project's real .env
-        ps = mock.patch.dict(envfile._secret_status, {}); ps.start(); self.addCleanup(ps.stop)
+        ps = mock.patch.dict(envfile._secret_status, {}, clear=True); ps.start(); self.addCleanup(ps.stop)
     def write(self, text): self.path.write_text(text)
 
 class Loading(Base):

@@ -1,6 +1,7 @@
 """Provisional rubric: criteria, observable anchors and ALL scoring thresholds.
 
-PROVISIONAL: not yet validated on real classes or the organiser's dataset (synthetic tests only).
+PROVISIONAL: not validated. Synthetic tests pass; on a small set of real labelled classes the rating tended to be too high
+and did not separate the labels (see README, 'Testing status and limits').
 Scores are 0-3 per criterion, or None with status "insufficient_evidence".
 0 means the transcript affirmatively shows the behaviour is absent.
 It never means "could not tell".

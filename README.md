@@ -144,7 +144,7 @@ python tests/test_assessment.py   # recording conditions, spoken cues, confidenc
 cd frontend && npm run build      # strict TypeScript and the production bundle
 ```
 
-198 tests pass when each module is run on its own. (`python -m unittest discover` run on a machine that has a real `.env` file shows 4 environment-file tests failing, because the file's keys leak between modules; each passes alone.) They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
+198 tests pass (`python -m unittest discover -s tests`, or each module on its own). They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
 
 ## Testing status and limits
 
