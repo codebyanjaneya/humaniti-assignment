@@ -230,12 +230,27 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="band band-top">
-        <div className="inner top">
-          <h1>Class recording review</h1>
-          <p>Upload an online class recording to get a Poor, Average, Good or Excellent rating with evidence you can check.</p>
+      <header className="topbar">
+        <div className="inner nav">
+          <span className="brand">
+            <span className="brand-mark" aria-hidden="true" />
+            <span className="brand-name">Class Review</span>
+          </span>
+          <span className="nav-note">Speech-based assessment · provisional</span>
         </div>
       </header>
+      <section className="hero" aria-label="Introduction">
+        <div className="inner">
+          <h1>Recognise a great class</h1>
+          <p>Upload an online class recording to get a Poor, Average, Good or Excellent rating with evidence you can check.</p>
+          <ul className="legend" aria-label="The four possible ratings">
+            <li className="pill p-poor">Poor</li>
+            <li className="pill p-average">Average</li>
+            <li className="pill p-good">Good</li>
+            <li className="pill p-excellent">Excellent</li>
+          </ul>
+        </div>
+      </section>
 
       {compact && file && (
         <div className="inner file-row-wrap">
@@ -283,7 +298,7 @@ export default function App() {
           </p>
         )}
 
-        <main className="layout">
+        <main className={`layout ${phase === "idle" ? "layout-idle" : ""}`}>
           {!compact && (
             <section className="panel" aria-label="Recording">
               <div className="picker card">
