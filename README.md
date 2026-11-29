@@ -15,13 +15,22 @@ An app for the Humaniti AI build challenge. A reviewer uploads an online class r
    - **Confidence** in the band (`low` or `moderate`, never `high`; a rule-based indicator, not a statistical probability and not validated), with the reasons (sampled, an unscored criterion, a mean near a band boundary, a short recording, low speech-recognition confidence) and the standing limits.
    - **Recording conditions** measured from the audio and transcript: share of time with speech, long silences, overlapping speech, speech pace, speech-recognition confidence and the background level between turns. These describe the recording, not the teaching: a silence may be learners working, and a quiet or noisy recording says nothing about teaching quality.
    - **Spoken cues** (keyword matches with timestamps): greeting, farewell, recap, homework, next class. Context only.
+   - **Long stretches of continuous talk** (context only, never scored): the longest run of consecutive lecture-style segments, with a seek button. A long stretch is not a fault by itself.
    - **What would raise each score**: the rubric's own description of the next level for each criterion below 3.
 
 Processing runs as a bounded background job (one worker, two waiting slots); the page polls its status and shows the real stages: uploading, transcribing, assessing.
 
 ## Speech-only limitation
 
-The assessment uses **speech evidence only**: what is said in the recording. It does **not** assess camera, lighting, background or on-screen content, or tone and energy, and the transcript has **no speaker labels**, so the app cannot tell who is speaking. The report and the page say so. Silence gaps are shown as context only and are never used as evidence for a score. Visual and tone signals may matter in real class reviews, and they are outside what this app can see.
+**Production scoring engine: rubric `provisional-0.4`** (four criteria scored from the transcript, Python bands). The assessment uses **speech evidence only**: what is said in the recording. It cannot evaluate, and the report says so:
+
+- tone, energy and enthusiasm of the voice, and rapport and warmth beyond keyword cues;
+- camera presence, whether the teacher's face is visible, lighting, background and set-up (the app does not analyse video; sending classroom frames to an external service was not approved);
+- what is on screen (slides, boards, shared videos);
+- what learners do without speaking, and whether they were engaged;
+- who is speaking (there are no speaker labels).
+
+Recording conditions (silences, overlaps, speech pace, recognition confidence, background level) and long stretches of talk are shown as **context only** and never change the rating. Quiet learners are not treated as a fault; a missing learner voice gives "insufficient evidence", not zero.
 
 ## The rubric (provisional)
 
@@ -141,14 +150,31 @@ python tests/test_anthropic.py    # Anthropic provider and provider-aware config
 python tests/test_envfile.py       # Render Secret File fallback (fake values only)
 python tests/test_sampling.py     # token-budgeted sampling for small-limit providers
 python tests/test_assessment.py   # recording conditions, spoken cues, confidence, next steps
+python tests/test_talk.py         # longest stretch of continuous talk (context only)
 cd frontend && npm run build      # strict TypeScript and the production bundle
 ```
 
-198 tests pass (`python -m unittest discover -s tests`, or each module on its own). They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
+203 tests pass (`python -m unittest discover -s tests`, or each module on its own). They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
+
+## Experimental findings (not in production)
+
+Mapping used for the organiser's dataset analysis: Excellent, Good and Average map to themselves, **Weak is treated as a candidate Poor (unconfirmed)**, and **Quality-issue is kept separate** and excluded from the four-class check. Only 8 labelled real recordings were available (5 development, 3 holdouts), and no real Poor is confirmed.
+
+1. **Speaker separation was tested and rejected.** Deepgram `diarize` on the 5 development classes was compared with the organiser's named captions. The most-talking voice was the teacher in all 5, and teacher words were attributed correctly 92% to 99% of the time in four classes, but only **54%** in the weak class, where the teacher's lecture voice and conversational voice were split into two speakers (longest teacher run measured 73 s; the captions show 447 s). Learner counts were wrong in every class (2 to 4 voices found for 3 to 10 learners). Nothing at run time can detect such a split, so **no teacher/learner interaction metric is used anywhere**.
+2. **Rubric 1.0 was built and not deployed** (branch `feature/rubric-1.0`, kept for reference). It added a speaker-free "longest stretch of continuous lecture-style talk" dimension, opening and closing cues, fixed gates (Excellent needs three top-level dimensions and none below 2; a dimension at 0 caps the band at Average) and a repeat cache. Rules were fixed before the holdouts were run.
+3. **Results (same model outputs; 3 runs per class; labels: organiser).**
+
+   | Set | Old (0.4) exact | 1.0 exact | Notes |
+   |---|---|---|---|
+   | 4 development classes (in-sample) | 3/12 runs | 6/12 runs | Old always said Excellent. 1.0 got Good right and put the weak class at Average; one Average class was still Excellent in 2 of 3 runs. In-sample: the rules were designed after seeing these. |
+   | 3 exposed holdouts | 3/9 runs | 3/9 runs | Both said Excellent for all three; the Good and Average classes look Excellent on every speech measure. |
+
+   **1.0 did not generalise better**, and its long-talk rule risks penalising good teachers, so it was not deployed. The holdouts' features had been seen before the safeguard was applied, so they are exposed evidence, not untouched.
+4. **Why the classifier is weak:** the organiser's feedback attributes labels mostly to tone and pleasantness, background and camera, rapport and homework; the speech-based criteria saturate (almost every real class scores 2 to 3 on all four). Moving band thresholds would only fit noise, so they were not changed.
 
 ## Testing status and limits
 
-**Diagnosis of the overrating (honest summary).** On the 8 real, labelled classes available to me (Excellent, Good, Average, Weak and Quality-issue, from the organiser's sheet), the speech-based scores were nearly constant (mostly 2, 3, 3, 2 or 3 across the four criteria, a mean of 2.5 to 2.75 and so Excellent) and did not order by label. The organiser's own feedback attributes the labels mostly to things a transcript cannot show: background and camera, energetic and pleasant tone, rapport and introductions, and homework. Moving the band thresholds could not separate them, so I did not tune them (that would fit noise). I left rubric 0.4 and its thresholds unchanged and added the confidence, recording-condition and cue blocks above instead. The app should be read as a speech-only estimate that tends to rate real classes too high; it has not been validated, and no real Poor class was available.
+**Diagnosis of the overrating (honest summary).** On the 8 real, labelled classes available to me (Excellent, Good, Average, Weak and Quality-issue, from the organiser's sheet), the speech-based scores were nearly constant (mostly 2, 3, 3 and 2 or 3 across the four criteria, a mean of 2.5 to 2.75, so Excellent). Their ranking agrees only weakly with the organiser's labels (Spearman 0.54 on 7 classes, not significant), and the bands collapse into Excellent. The organiser's own feedback attributes the labels mostly to things a transcript cannot show: background and camera, energetic and pleasant tone, rapport and introductions, and homework. Moving the band thresholds could not separate them, so I did not tune them. Rubric 0.4 and its thresholds are unchanged in production. The app should be read as a speech-only estimate that tends to rate real classes too high; it has not been validated, and no real Poor class was available. See 'Experimental findings' above for what was tried.
 
 | Area | Status |
 |---|---|
@@ -186,7 +212,8 @@ Local Whisper needs roughly 0.8–1.3 GiB for the tested clips. A linear extrapo
 
 ```
 app/        transcription (FFmpeg, faster-whisper, optional Deepgram), rubric, evaluator, sampling,
-            audio_signals.py (recording conditions), assessment.py (confidence, spoken cues, next steps)
+            audio_signals.py (recording conditions), assessment.py (confidence, spoken cues, next steps),
+            talk.py (longest stretch of talk, context only)
 server/     FastAPI app and the bounded job manager
 frontend/   React + TypeScript + Vite UI
 tests/      unit and API tests (with small synthetic fixtures)

@@ -116,3 +116,5 @@ video { width: 100%; border-radius: 8px; background: #000; max-height: 260px; }
 .confidence { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 8px; max-width: 68ch; }
 .confidence p { margin: 0 0 6px; } .confidence ul { margin: 0; padding-left: 18px; font-size: 0.9rem; }
 .conf-moderate { border-left-color: var(--border); }
+.group-head { margin: 24px 0 8px; font-size: 1rem; letter-spacing: 0.01em; color: var(--muted, inherit); }
+.limits { border-left: 4px solid var(--warn); }

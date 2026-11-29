@@ -218,10 +218,31 @@ export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { repor
   );
 }
 
+function TalkCard({ t, onSeek }: { t: NonNullable<Report["talk_stretch"]>; onSeek: (s: number) => void }) {
+  const top = t.longest[0];
+  return (
+    <details className="card extras" data-testid="talk-stretch">
+      <summary>Long stretches of continuous talk (context only)</summary>
+      {top ? (
+        <p>
+          The longest stretch is about {Math.round(top.seconds)} seconds{" "}
+          <button type="button" className="ts-btn" onClick={() => onSeek(top.start)} data-seek={top.start}>
+            ▶ {formatTime(top.start)}
+          </button>
+          . A long stretch is not a fault by itself: a lecture, a worked example or a learner's long answer can look the same, so it is shown for you to judge and it does not affect the rating.
+        </p>
+      ) : (
+        <p>No stretch of continuous lecture-style talk was found.</p>
+      )}
+      <p className="hint">{t.note}</p>
+    </details>
+  );
+}
+
 function ConditionsCard({ c, onSeek }: { c: NonNullable<Report["recording_conditions"]>; onSeek: (s: number) => void }) {
   return (
     <details className="card extras" data-testid="conditions" open>
-      <summary>Recording conditions (not used in the rating)</summary>
+      <summary>Recording conditions (not rated, and separate from teaching quality)</summary>
       <ul>
         {c.speech_share != null && <li>Speech fills about {Math.round(c.speech_share * 100)}% of the recording.</li>}
         <li>
@@ -282,6 +303,7 @@ function CuesCard({ cues, onSeek }: { cues: NonNullable<Report["speech_cues"]>; 
 export default function ReportView({ report, onSeek }: Props) {
   return (
     <section className="report" aria-label="Assessment by criterion">
+      <h3 className="group-head">Teaching evidence: what the rating is based on</h3>
       {report.criteria.map((c) => (
         <CriterionCard key={c.criterion} c={c} onSeek={onSeek} />
       ))}
@@ -299,8 +321,22 @@ export default function ReportView({ report, onSeek }: Props) {
         </section>
       )}
 
+      <h3 className="group-head">Context that does not change the rating</h3>
+      {report.talk_stretch && <TalkCard t={report.talk_stretch} onSeek={onSeek} />}
       {report.recording_conditions && <ConditionsCard c={report.recording_conditions} onSeek={onSeek} />}
       {report.speech_cues && <CuesCard cues={report.speech_cues} onSeek={onSeek} />}
+
+      <section className="card limits" aria-label="What this assessment cannot evaluate" data-testid="limits">
+        <h3>What this assessment cannot evaluate</h3>
+        <ul>
+          {report.scope_notes.not_assessed.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+        <p className="hint">
+          Reviewers of real classes may weigh these heavily. In a small check on real, labelled classes the rating was usually too high, and it has not been validated.
+        </p>
+      </section>
 
       <details className="card extras">
         <summary>Context and review notes</summary>
@@ -320,12 +356,6 @@ export default function ReportView({ report, onSeek }: Props) {
             ))}
           </ul>
         )}
-        <h4>Not assessed</h4>
-        <ul>
-          {report.scope_notes.not_assessed.map((n) => (
-            <li key={n}>{n}</li>
-          ))}
-        </ul>
         <h4>Shown for context only, never decisive on their own</h4>
         <ul>
           {report.scope_notes.context_only_signals.map((n) => (

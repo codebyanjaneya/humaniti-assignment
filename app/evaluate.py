@@ -527,6 +527,7 @@ def build_report(model_report: ModelReport, tr: dict, full: dict | None = None) 
         "warnings": rationale_warnings(model_report) + [f"{o['criterion']}: note uses role wording {o['role_wording']}; verify the cited dialogue "
                      "clearly supports it (the transcript has no speaker labels)"
                      for o in observations if o["role_wording"]],
+        "talk_stretch": __import__("talk").longest(full["segments"]),   # context only; never used in the rating
         "context_signals": {   # context only; not used in the rating
             "pauses": pauses(full),
             "segments": len(full["segments"]),

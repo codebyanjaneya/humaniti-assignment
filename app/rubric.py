@@ -55,8 +55,12 @@ INSUFFICIENT_EXAMPLES = {
 
 # Signals outside the speech-based teaching score. Reported, never scored.
 NOT_ASSESSED = [
-    "camera presence, tutor face visibility, lighting and background/setup (visual; the current evaluator does not assess visual setup)",
-    "tone, energy and pleasantness (not reliably visible in text)",
+    "tone, energy and enthusiasm of the teacher's voice (not reliably measurable from text or from this audio analysis)",
+    "rapport and warmth, beyond keyword cues such as greetings and encouragement",
+    "camera presence, whether the teacher's face is visible, lighting and background/setup (visual; this app does not analyse video)",
+    "what is on screen: slides, boards, shared videos or other teaching material",
+    "what learners do without speaking (reading, writing, working silently, reactions), and whether learners were engaged",
+    "who is speaking: there are no speaker labels (automatic speaker separation was tested and was not reliable enough)",
 ]
 # Descriptive context only: must not decide any score or the rating on their own.
 CONTEXT_ONLY_SIGNALS = ["rapport cues (greetings, names, encouragement)", "homework mentions", "individual questioning"]
@@ -92,3 +96,8 @@ def overall_rating(scores: dict[str, int | None]) -> tuple[str, float]:
         if mean < upper:
             return name, round(mean, 2)
     raise AssertionError("unreachable")
+
+
+# ---- Context only: long stretches of continuous talk (never scored) ------------------------------
+TALK_MIN_WORDS = 5               # a segment of at least this many words counts as 'lecture-style' (replies are shorter)
+TALK_MAX_GAP_S = 3.0             # a pause longer than this ends a stretch

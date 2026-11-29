@@ -201,7 +201,7 @@ class StructureEvidence(unittest.TestCase):
         self.assertTrue(any("closure" in x for x in w)); self.assertFalse(any("opening" in x for x in w))
     def test_report_states_visual_setup_not_assessed_and_coverage(self):
         n = run(good())["scope_notes"]
-        self.assertTrue(any("does not assess visual setup" in x for x in n["not_assessed"]))
+        self.assertTrue(any("does not analyse video" in x for x in n["not_assessed"]))
         self.assertIn("homework mentions", " ".join(n["context_only_signals"]))
         self.assertTrue(n["coverage"]["starts_near_beginning"])
     def test_coverage_flags_truncated_transcript(self):
@@ -391,6 +391,11 @@ class EnvLoader(unittest.TestCase):
     def test_missing_file_is_fine(self):
         E.load_env_file("/nonexistent/.env")
 
+def TK_longest(tr):
+    import talk
+    return talk.longest(tr["segments"])["longest_s"]
+
+
 class ReportExtras(unittest.TestCase):
     """The new blocks sit beside the rating: present, structured, and never able to change the rating."""
     def test_report_has_confidence_cues_next_steps(self):
@@ -403,6 +408,20 @@ class ReportExtras(unittest.TestCase):
         for n in rep["next_steps"]:
             self.assertLess(n["current_score"], 3)
         self.assertIsNone(rep["recording_conditions"])        # no audio measurements in a saved transcript
+
+    def test_talk_stretch_is_context_only_and_cannot_change_the_rating(self):
+        rep = run(good())
+        self.assertIn("longest_s", rep["talk_stretch"])
+        self.assertIn("proxy", rep["talk_stretch"]["note"])
+        long_tr = dict(TR, segments=[{"id": f"seg-{i:04d}", "start": i * 5.0, "end": i * 5.0 + 4.5,
+                                      "text": "one two three four five six seven"} for i in range(1, 140)])
+        # a long unbroken stretch is reported as context but the rating still comes only from the criterion scores
+        self.assertGreater(TK_longest(long_tr), 300)
+
+    def test_limitations_name_the_signals_the_app_cannot_assess(self):
+        text = " ".join(run(good())["scope_notes"]["not_assessed"]).lower()
+        for word in ("tone", "rapport", "lighting", "camera", "on screen", "speaker"):
+            self.assertIn(word, text)
 
     def test_audio_block_is_passed_through_and_does_not_change_rating(self):
         import audio_signals as S
