@@ -42,6 +42,7 @@ ENV = {"ANTHROPIC_API_KEY": KEY}
 
 class P(unittest.TestCase):
     def setUp(self):
+        E._REPEAT_CACHE.clear()          # repeat cache must not carry results between tests
         self.pe = mock.patch.dict(os.environ, ENV, clear=True); self.pe.start()
         self.pl = mock.patch("evaluate.load_env_file"); self.pl.start()
         self.pa = mock.patch("anthropic.Anthropic", Fake); self.pa.start()
@@ -161,6 +162,7 @@ class AuthDiag(unittest.TestCase):
     MSGS = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "T"}]
 
     def setUp(self):
+        E._REPEAT_CACHE.clear()          # repeat cache must not carry results between tests
         import envfile
         self.envfile = envfile
         self.pe = mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": KEY, "ANTHROPIC_MODEL": "claude-sonnet-5-5"}, clear=True)

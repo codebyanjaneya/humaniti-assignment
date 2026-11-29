@@ -8,7 +8,7 @@ It never means "could not tell".
 """
 from __future__ import annotations
 
-RUBRIC_VERSION = "provisional-0.4"   # 0.2 practice anchors vs silence; 0.3 structure elements; 0.4 structure 1/2 boundary
+RUBRIC_VERSION = "provisional-1.0"   # 1.0: adds the stretch-of-talk and opening/closing dimensions and fixed gates; 0.4: structure 1/2 boundary
 
 CRITERIA = ["explanation_clarity", "practice_and_checks", "responsiveness_feedback", "lesson_structure"]
 
@@ -92,3 +92,16 @@ def overall_rating(scores: dict[str, int | None]) -> tuple[str, float]:
         if mean < upper:
             return name, round(mean, 2)
     raise AssertionError("unreachable")
+
+
+# ---- Aggregation (rubric 1.0 draft): all numbers live here --------------------------------------
+# Dimensions: the four model-evidenced criteria, one measured stretch-of-talk dimension and one cue dimension. Each has a
+# level 0..3. The overall number is a weighted mean; fixed gates then limit the band (app/scoring.py).
+TALK_MIN_WORDS = 5               # a segment of at least this many words counts as 'lecture-style' (replies are shorter)
+TALK_MAX_GAP_S = 3.0             # a pause longer than this ends a stretch
+MONOLOGUE_LEVELS = [(60.0, 3), (120.0, 2), (300.0, 1)]         # longest stretch in seconds: first row it fits under wins, else 0
+DIMENSION_WEIGHTS = {"explanation_clarity": 1.0, "practice_and_checks": 1.0, "responsiveness_feedback": 1.0,
+                     "lesson_structure": 1.0, "teacher_monologue": 1.0, "opening_and_closing": 0.5}
+EXCELLENT_MIN_DIMENSIONS_AT_3 = 3
+EXCELLENT_MIN_LEVEL = 2          # Excellent needs every dimension at this level or above
+# -----------------------------------------------------------------------------------------

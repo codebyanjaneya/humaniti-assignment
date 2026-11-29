@@ -13,6 +13,8 @@ Keys are never printed, logged or placed in error messages.
 """
 from __future__ import annotations
 
+import collections
+import copy
 import json
 import os
 import re
@@ -502,8 +504,12 @@ def build_report(model_report: ModelReport, tr: dict, full: dict | None = None) 
     full = full or tr                      # context signals describe the whole recording, citations only what was shown
     observations = resolve_citations(model_report, tr)
     scores = {c.criterion: (c.score if c.status == "scored" else None) for c in model_report.criteria}
+    import assessment as A, scoring as SC, talk as TK
+    cues = A.speech_cues(full)
+    stretch = TK.longest(full["segments"])
     try:
-        rating, mean = R.overall_rating(scores)
+        agg = SC.aggregate(scores, stretch["longest_s"], cues)
+        rating, mean = agg["band"], agg["mean"]
     except ValueError:
         gaps = [c.criterion for c in model_report.criteria if c.status != "scored"]
         raise ReviewError("insufficient_evidence",
@@ -517,7 +523,12 @@ def build_report(model_report: ModelReport, tr: dict, full: dict | None = None) 
             "rationale": c.rationale, "evidence_gap": c.evidence_gap,
             "observations": [o for o in observations if o["criterion"] == c.criterion],
         })
-    import assessment as A
+    dims = [{"key": d, "title": SC.TITLES[d], "level": agg["levels"][d], "weight": R.DIMENSION_WEIGHTS[d],
+             "source": ("model" if d in SC.MODEL_DIMS else "measured" if d == "teacher_monologue" else "cue")}
+            for d in R.DIMENSION_WEIGHTS]
+    conf = A.confidence(mean, criteria_out, full, SP.describe(tr if tr.get("sampling") else None, full))
+    if agg["gates"]:
+        conf = {**conf, "level": "low", "reasons": conf["reasons"] + ["a fixed gate limited the band (see how the rating was reached)"]}
     return {
         "ok": True, "provisional": True, "rubric_version": R.RUBRIC_VERSION,
         "rating": rating, "mean_score": mean, "summary": model_report.summary,
@@ -533,9 +544,10 @@ def build_report(model_report: ModelReport, tr: dict, full: dict | None = None) 
             "speech_seconds": round(sum(s["end"] - s["start"] for s in full["segments"]), 1),
             "note": "No speaker labels are available; pauses, talk ratio and camera state are not scored.",
         },
-        "confidence": A.confidence(mean, criteria_out, full, SP.describe(tr if tr.get("sampling") else None, full)),
+        "dimensions": dims, "gates": agg["gates"], "talk_stretch": stretch,
+        "confidence": conf,
         "next_steps": A.next_steps(criteria_out),
-        "speech_cues": A.speech_cues(full),
+        "speech_cues": cues,
         "recording_conditions": full.get("audio"),
     }
 
@@ -653,7 +665,7 @@ def _too_large(e: Exception) -> bool:
     return "413" in m or "Request too large" in m
 
 
-def evaluate(tr: dict, call_model: Callable[..., str] = score_call,
+def _evaluate_impl(tr: dict, call_model: Callable[..., str] = score_call,
              deadline_s: float = R.SCORING_DEADLINE_SECONDS, clock: Callable[[], float] = time.monotonic,
              token_budget: float | None = None, sleep: Callable[[float], None] = time.sleep) -> dict:
     """Score a transcript from app/transcribe.py. Raises ReviewError.
@@ -770,3 +782,35 @@ def _finish(raw1, tr, full, sampled, messages, call, calls, lim, cap, deadline_s
                          "first_error": None if first_error is None else
                          {"code": first_error.code, "message": first_error.message}}
     return report
+
+
+# ---- Repeat submissions -------------------------------------------------------------------------
+# The scoring model can answer slightly differently on identical input. So that the SAME transcript always gets the SAME
+# report within one server session, a finished report is kept (in memory only, bounded) under a hash of the transcript text
+# and times and the rubric version, and returned (flagged) if the same transcript is scored again. It is not persisted.
+_REPEAT_CACHE: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
+REPEAT_CACHE_MAX = 32
+
+
+def transcript_key(tr: dict) -> str:
+    import hashlib
+    parts = [R.RUBRIC_VERSION, os.environ.get("SCORER") or "", os.environ.get("ANTHROPIC_MODEL") or "", str(tr.get("duration_s"))]
+    parts += [f"{s['start']}|{s['end']}|{s['text']}" for s in tr["segments"]]
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def evaluate(tr: dict, call_model: Callable[..., str] | None = None, **kw) -> dict:
+    """evaluate with a repeat cache for production calls (an injected `call_model`, as in tests, is never cached)."""
+    if call_model is not None:
+        return _evaluate_impl(tr, call_model=call_model, **kw)
+    check_transcript(tr)
+    key = transcript_key(tr)
+    hit = _REPEAT_CACHE.get(key)
+    if hit is not None:
+        _REPEAT_CACHE.move_to_end(key)
+        return {**copy.deepcopy(hit), "repeat_of_earlier_review": True}
+    rep = _evaluate_impl(tr, **kw)
+    _REPEAT_CACHE[key] = copy.deepcopy(rep)
+    while len(_REPEAT_CACHE) > REPEAT_CACHE_MAX:
+        _REPEAT_CACHE.popitem(last=False)
+    return rep

@@ -38,7 +38,7 @@ class T(unittest.TestCase):
         c = rep["criteria"][0]["observations"][0]["citations"][0]
         self.assertEqual(c["excerpt"], SEG["seg-0003"]["text"])
         self.assertEqual((c["start"], c["end"]), (SEG["seg-0003"]["start"], SEG["seg-0003"]["end"]))
-        self.assertEqual(rep["rating"], "Good"); self.assertEqual(rep["mean_score"], 2.0)
+        self.assertEqual(rep["rating"], "Good"); self.assertEqual(rep["mean_score"], round((2+2+2+2+3+0.5*2)/5.5, 2))   # 4 model dims, talk stretch 3, cues 2 (half weight)
         self.assertTrue(rep["provisional"])
     def test_bogus_citation_rejected(self):
         d = good(); d["observations"][1]["segment_ids"] = ["seg-0004", "seg-9999"]
@@ -66,7 +66,7 @@ class T(unittest.TestCase):
         d = good(); d["criteria"][2] = crit("responsiveness_feedback", status="insufficient_evidence", gap="no learner turn")
         d["observations"] = [o for o in d["observations"] if o["criterion"] != "responsiveness_feedback"]
         rep = run(d)
-        self.assertIsNone(rep["criteria"][2]["score"]); self.assertEqual(rep["mean_score"], 2.0)
+        self.assertIsNone(rep["criteria"][2]["score"]); self.assertEqual(rep["mean_score"], round((2+2+2+3+0.5*2)/4.5, 2))
     def test_too_few_scored_criteria_is_clear_error(self):
         d = good()
         for i in (1, 2):

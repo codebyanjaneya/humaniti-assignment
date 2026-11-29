@@ -61,6 +61,9 @@ export interface Conditions {
   note: string;
 }
 
+export interface Dimension { key: string; title: string; level: number | null; weight: number; source: "model" | "measured" | "cue" }
+export interface TalkStretch { longest_s: number; longest: { start: number; end: number; seconds: number; first_id: string; last_id: string }[]; note: string }
+
 export interface Report {
   ok: true;
   provisional: boolean;
@@ -74,6 +77,10 @@ export interface Report {
   context_signals: { pauses: Pause[]; segments: number; speech_seconds: number; note: string };
   scoring?: { calls: number; corrected: boolean };
   sampling?: Sampling;
+  dimensions?: Dimension[];
+  gates?: string[];
+  talk_stretch?: TalkStretch;
+  repeat_of_earlier_review?: boolean;
   confidence?: Confidence;
   next_steps?: NextStep[];
   speech_cues?: Record<string, Cue | string>;

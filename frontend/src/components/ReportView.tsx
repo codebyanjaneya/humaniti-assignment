@@ -172,7 +172,9 @@ export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { repor
             {report.rating}
           </p>
           <p className="rating-sub">
-            Mean of {scored} scored {scored === 1 ? "criterion" : "criteria"}: {report.mean_score.toFixed(2)} out of 3
+            {report.dimensions
+              ? `Weighted mean of ${report.dimensions.filter((d) => d.level != null).length} dimensions: ${report.mean_score.toFixed(2)} out of 3${report.gates && report.gates.length > 0 ? ", then limited by a fixed rule (see how the rating was reached)" : ""}`
+              : `Mean of ${scored} scored ${scored === 1 ? "criterion" : "criteria"}: ${report.mean_score.toFixed(2)} out of 3`}
             {scored < report.criteria.length && ` (${report.criteria.length - scored} had insufficient evidence and are left out)`}
           </p>
           {report.sampling?.sampled ? (
@@ -214,6 +216,47 @@ export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { repor
           )}
         </div>
       </div>
+    </section>
+  );
+}
+
+function HowCard({ report, onSeek }: { report: Report; onSeek: (s: number) => void }) {
+  const dims = report.dimensions ?? [];
+  const src = { model: "model, checked against cited text", measured: "measured from timing", cue: "keyword cues" } as const;
+  const top = report.talk_stretch?.longest[0];
+  return (
+    <section className="card" aria-label="How the rating was reached" data-testid="how-rating">
+      <h3>How the rating was reached</h3>
+      <p className="hint">A fixed rule combines these levels (0 to 3). The scoring model does not choose the band, and the same inputs always give the same band.</p>
+      <ul>
+        {dims.map((d) => (
+          <li key={d.key}>
+            <strong>{d.title}</strong>: {d.level == null ? "not scored (not enough evidence)" : `level ${d.level} of 3`} <span className="hint">({src[d.source]}{d.weight !== 1 ? `, half weight` : ""})</span>
+          </li>
+        ))}
+      </ul>
+      {top && (
+        <p>
+          Longest stretch of continuous lecture-style talk: about {Math.round(top.seconds)} seconds{" "}
+          <button type="button" className="ts-btn" onClick={() => onSeek(top.start)} data-seek={top.start}>
+            ▶ {formatTime(top.start)}
+          </button>
+        </p>
+      )}
+      {report.gates && report.gates.length > 0 && (
+        <>
+          <h4>Rules that limited the band</h4>
+          <ul>
+            {report.gates.map((g) => (
+              <li key={g}>{g}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {report.repeat_of_earlier_review && (
+        <p className="hint">The same transcript was already reviewed in this server session, so the earlier report is shown again.</p>
+      )}
+      <p className="hint">{report.talk_stretch?.note}</p>
     </section>
   );
 }
@@ -285,6 +328,8 @@ export default function ReportView({ report, onSeek }: Props) {
       {report.criteria.map((c) => (
         <CriterionCard key={c.criterion} c={c} onSeek={onSeek} />
       ))}
+
+      {report.dimensions && <HowCard report={report} onSeek={onSeek} />}
 
       {report.next_steps && report.next_steps.length > 0 && (
         <section className="card" aria-label="What would raise each score" data-testid="next-steps">

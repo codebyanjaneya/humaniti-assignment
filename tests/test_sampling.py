@@ -74,6 +74,7 @@ class Select(unittest.TestCase):
 
 class PromptAndReport(unittest.TestCase):
     def setUp(self):
+        E._REPEAT_CACHE.clear()          # repeat cache must not carry results between tests
         self.tr = long_tr(400, gap_every=7)                                    # 5 s silences appear in the full transcript
         self.s = SP.select(self.tr, 1500)
 
@@ -262,6 +263,9 @@ class PlanAndCaps(unittest.TestCase):
     """The complete request keeps the existing settings; only a request that cannot fit is sampled and uses the sampled cap."""
     ENV = {"SCORER": "groq", "GROQ_API_KEY": "gsk_FAKE_TEST_KEY", "GROQ_MODEL": "m", "GROQ_REASONING_EFFORT": "low",
            "GROQ_MAX_COMPLETION_TOKENS": "3000", "GROQ_SAMPLED_MAX_COMPLETION_TOKENS": "2200", "GROQ_TPM_LIMIT": "8000"}
+
+    def setUp(self):
+        E._REPEAT_CACHE.clear()          # repeat cache must not carry results between tests
 
     def run_eval(self, tr, fail_first=False, env=None):
         FakeGroq.reset(fail_first)
