@@ -4,7 +4,7 @@ An app for the Humaniti AI build challenge. A reviewer uploads an online class r
 
 > **Live demo:** https://humaniti-assignment.onrender.com/ (Render Free; it spins down when idle, so the first request after a pause can be slow). The demo uses **Deepgram** for transcription and **Groq** (`openai/gpt-oss-120b`) for scoring.
 >
-> **Status.** Tested on **synthetic media only**: locally, in a local Docker container, and on the live demo. **Verified on the live demo: synthetic recordings of 44 seconds and 10 minutes 20 seconds** (valid reports, timestamp seek works). Groq's account limit (8,000 tokens per minute) leaves little headroom, so the cloud image caps Groq's reasoning and output (see below). It has **not** been validated on real classes or on the organiser's dataset. The rubric and rating thresholds are **provisional** (see [Testing status and limits](#testing-status-and-limits)).
+> **Status.** **Hosted smoke tests** (this live demo: Groq, rubric 0.4) used synthetic recordings of 44 seconds and 10 minutes 20 seconds: valid reports, timestamp seek works. **Separate local holdout results** (not the hosted setup: Anthropic Sonnet with a newer rubric that is not deployed, on a small approved sample of organiser recordings that never touched the public demo): exact label agreement was **1 of 3**, and both misses were one band too high, so **the app tends to overrate real classes**. Real Poor is unverified. Groq's account limit (8,000 tokens per minute) leaves little headroom, so the cloud image caps Groq's reasoning and output (see below). The hosted demo has **not** been validated on real classes. The rubric and rating thresholds are **provisional** (see [Testing status and limits](#testing-status-and-limits)).
 
 ## What it does
 
@@ -58,7 +58,7 @@ Four criteria, each scored **0–3** from observable anchors, or marked **insuff
 - With local transcription (full image), audio never leaves the server. **Transcript text is sent to Groq** for scoring.
 - In the **cloud-only image the recording's audio is always sent to Deepgram**, and the transcript text to the scoring provider (Anthropic by default there; Groq with `SCORER=groq`).
 - Optional Deepgram transcription **sends the recording's audio to Deepgram**. It is off by default.
-- Do not commit recordings, transcripts or credentials. Organiser material must only be processed with services the organiser has permitted; that approval has **not** been confirmed, so only synthetic media has been used.
+- Do not commit recordings, transcripts or credentials. Organiser material must only be processed with services the organiser has permitted; organiser recordings were evaluated only locally, with services the organiser approved (Deepgram and Anthropic), and never through the public demo. None are in this repository.
 
 ## Run locally
 
@@ -155,7 +155,7 @@ cd frontend && npm run build      # strict TypeScript and the production bundle
 | Live demo (commit `b20a340`), the **44-second** clip again | **Valid report, but the first attempt failed validation and the automatic correction fixed it** (2 calls, 12.3 s): Excellent (mean 2.75); 1,726 + 2,477 input and 869 + 852 output tokens. Groq first attempts are not reliably valid, so a correction call (and its extra tokens) is normal on this path |
 | Live demo with **Anthropic** scoring | **Failed: HTTP 401 on every attempt** (key from a Render Secret File); the same code with the same key works locally. Cause unestablished |
 | Live demo limits (timeouts, memory, the 200 MB limit, cold start timing) | **Unverified** |
-| Real classes or the organiser dataset | **Not validated** |
+| Real classes (small organiser sample) | Evaluated **locally only**, with a newer rubric than the hosted one: **1 of 3** exact label agreement on a frozen holdout, both misses one band high; real Poor **unverified**. **Not validated on the hosted app** |
 | Listening to a cited moment | Not done yet (seek was checked by video position and excerpt only) |
 
 **Known issues.**
