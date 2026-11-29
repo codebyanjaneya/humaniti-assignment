@@ -47,6 +47,20 @@ export interface Sampling {
   total_segments?: number;
 }
 
+export interface Confidence { level: "low" | "moderate"; reasons: string[]; limits: string[] }
+export interface NextStep { criterion: string; title: string; current_score: number; next_score: number; to_reach_next: string }
+export interface Cue { label: string; found: boolean; segment_id?: string; start?: number; end?: number; play_start?: number; play_end?: number; excerpt?: string }
+export interface Conditions {
+  speech_share: number | null;
+  speech_seconds: number;
+  long_silences: { threshold_s: number; count: number; longest_s: number; total_s: number; listed: { start: number; end: number; seconds: number }[] };
+  overlaps: { count: number; listed: { start: number; end: number }[] };
+  speech_rate: { median_wpm: number; segments_rated: number; share_fast: number; share_slow: number } | null;
+  recognition: { mean_confidence: number; low_confidence_share: number; low_confidence_segments: { segment_id: string; start: number; end: number; confidence: number }[] } | null;
+  background: { speech_level_db: number; background_level_db: number; margin_db: number; label: "clear" | "moderate" | "noisy" } | null;
+  note: string;
+}
+
 export interface Report {
   ok: true;
   provisional: boolean;
@@ -60,6 +74,10 @@ export interface Report {
   context_signals: { pauses: Pause[]; segments: number; speech_seconds: number; note: string };
   scoring?: { calls: number; corrected: boolean };
   sampling?: Sampling;
+  confidence?: Confidence;
+  next_steps?: NextStep[];
+  speech_cues?: Record<string, Cue | string>;
+  recording_conditions?: Conditions | null;
 }
 
 export interface ApiErrorBody {

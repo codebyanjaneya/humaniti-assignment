@@ -517,6 +517,7 @@ def build_report(model_report: ModelReport, tr: dict, full: dict | None = None) 
             "rationale": c.rationale, "evidence_gap": c.evidence_gap,
             "observations": [o for o in observations if o["criterion"] == c.criterion],
         })
+    import assessment as A
     return {
         "ok": True, "provisional": True, "rubric_version": R.RUBRIC_VERSION,
         "rating": rating, "mean_score": mean, "summary": model_report.summary,
@@ -532,6 +533,10 @@ def build_report(model_report: ModelReport, tr: dict, full: dict | None = None) 
             "speech_seconds": round(sum(s["end"] - s["start"] for s in full["segments"]), 1),
             "note": "No speaker labels are available; pauses, talk ratio and camera state are not scored.",
         },
+        "confidence": A.confidence(mean, criteria_out, full, SP.describe(tr if tr.get("sampling") else None, full)),
+        "next_steps": A.next_steps(criteria_out),
+        "speech_cues": A.speech_cues(full),
+        "recording_conditions": full.get("audio"),
     }
 
 

@@ -41,7 +41,11 @@ def _segments(resp: dict) -> list[dict]:
         words = u.get("words") or []
         start = float(words[0]["start"]) if words else float(u["start"])
         end = float(words[-1]["end"]) if words else float(u["end"])
-        segs.append({"id": f"seg-{len(segs) + 1:04d}", "start": round(start, 2), "end": round(end, 2), "text": text})
+        seg = {"id": f"seg-{len(segs) + 1:04d}", "start": round(start, 2), "end": round(end, 2), "text": text}
+        confs = [float(w["confidence"]) for w in words if isinstance(w.get("confidence"), (int, float))]
+        if confs:
+            seg["conf"] = round(sum(confs) / len(confs), 3)       # mean word confidence (intelligibility proxy)
+        segs.append(seg)
     return segs
 
 
@@ -67,6 +71,10 @@ def transcribe_deepgram(path: str | Path, model: str | None = None, language: st
             raise T.TranscriptionError("silent_audio", f"The audio track is silent (peak level {vol:.0f} dB). "
                                                        "Check that the recording captured sound.")
         audio = wav.read_bytes()
+        try:
+            levels = T.rms_levels(wav)
+        except Exception:                                  # a measurement problem must never fail the review
+            levels = None
     params = {"model": model, "smart_format": "true", "utterances": "true", "language": language}
     t1 = time.perf_counter()
     try:
@@ -106,10 +114,12 @@ def transcribe_deepgram(path: str | Path, model: str | None = None, language: st
         raise T.TranscriptionError("no_speech_detected",
                                    "No speech was detected in the recording. It may be music, noise or silence.")
     total = time.perf_counter() - t0
+    from audio_signals import conditions
     return {
         "ok": True, "source": path.name, "duration_s": round(info["duration"], 2),
         "provider": "deepgram", "model": f"deepgram/{model}", "device": "cloud", "compute_type": None,
         "language": language,
         "timing_s": {"extract": round(t_extract, 2), "request": round(t_request, 2), "total": round(total, 2)},
         "segments": segments,
+        "audio": conditions(segments, levels, round(info["duration"], 2)),
     }

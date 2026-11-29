@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import type { Citation, CriterionResult, Observation, Report } from "../types";
+import type { Citation, Cue, CriterionResult, Observation, Report } from "../types";
 import { formatTime } from "../util";
 
 interface Props {
@@ -194,6 +194,19 @@ export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { repor
             <strong>Speech evidence only.</strong> This assessment is based on what is said in the recording. It does not assess camera,
             lighting, background or tone, and it cannot tell who is speaking.
           </p>
+          {report.confidence && (
+            <div className={`confidence conf-${report.confidence.level}`} data-testid="confidence">
+              <p>
+                <strong>Confidence in this band: {report.confidence.level === "low" ? "low" : "moderate"}.</strong>{" "}
+                {report.confidence.reasons.length > 0 ? `Lowered because ${report.confidence.reasons.join("; ")}.` : "No specific reason to lower it was found, but it is never rated high."}
+              </p>
+              <ul>
+                {report.confidence.limits.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {transcribedWith && (
             <p className="hint" data-testid="transcribed-with">
               Transcribed with {transcribedWith}.
@@ -205,12 +218,89 @@ export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { repor
   );
 }
 
+function ConditionsCard({ c, onSeek }: { c: NonNullable<Report["recording_conditions"]>; onSeek: (s: number) => void }) {
+  return (
+    <details className="card extras" data-testid="conditions" open>
+      <summary>Recording conditions (not used in the rating)</summary>
+      <ul>
+        {c.speech_share != null && <li>Speech fills about {Math.round(c.speech_share * 100)}% of the recording.</li>}
+        <li>
+          {c.long_silences.count === 0
+            ? `No silence of ${c.long_silences.threshold_s} seconds or longer between spoken parts.`
+            : `${c.long_silences.count} silences of ${c.long_silences.threshold_s} seconds or longer (longest ${Math.round(c.long_silences.longest_s)} s). A silence may be learners working.`}{" "}
+          {c.long_silences.listed.map((g) => (
+            <button key={g.start} type="button" className="ts-btn" onClick={() => onSeek(g.start)} data-seek={g.start}>
+              ▶ {formatTime(g.start)}
+            </button>
+          ))}
+        </li>
+        <li>{c.overlaps.count === 0 ? "No overlapping speech was found." : `${c.overlaps.count} places where speech overlaps, which may be interruptions or simultaneous answers.`}</li>
+        {c.speech_rate && (
+          <li>
+            Speech pace: about {c.speech_rate.median_wpm} words per minute (median); {Math.round(c.speech_rate.share_fast * 100)}% of longer turns were clearly fast and{" "}
+            {Math.round(c.speech_rate.share_slow * 100)}% clearly slow.
+          </li>
+        )}
+        {c.recognition && (
+          <li>
+            Speech recognition confidence averaged {Math.round(c.recognition.mean_confidence * 100)}%; {Math.round(c.recognition.low_confidence_share * 100)}% of turns were low-confidence, so those may be mis-transcribed or hard to hear.
+          </li>
+        )}
+        {c.background && (
+          <li>
+            Background level: {c.background.label} (speech about {c.background.margin_db} dB above the quiet between turns).
+          </li>
+        )}
+      </ul>
+      <p className="hint">{c.note}</p>
+    </details>
+  );
+}
+
+function CuesCard({ cues, onSeek }: { cues: NonNullable<Report["speech_cues"]>; onSeek: (s: number) => void }) {
+  const entries = Object.entries(cues).filter(([, v]) => typeof v !== "string") as [string, Cue][];
+  return (
+    <details className="card extras" data-testid="speech-cues">
+      <summary>Spoken cues found (context only)</summary>
+      <ul>
+        {entries.map(([k, v]) => (
+          <li key={k}>
+            {v.label}: {v.found ? "found " : "not found"}
+            {v.found && v.start != null && (
+              <button type="button" className="ts-btn" onClick={() => onSeek(v.start as number)} data-seek={v.start}>
+                ▶ {formatTime(v.start)}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="hint">{String(cues.note ?? "")}</p>
+    </details>
+  );
+}
+
 export default function ReportView({ report, onSeek }: Props) {
   return (
     <section className="report" aria-label="Assessment by criterion">
       {report.criteria.map((c) => (
         <CriterionCard key={c.criterion} c={c} onSeek={onSeek} />
       ))}
+
+      {report.next_steps && report.next_steps.length > 0 && (
+        <section className="card" aria-label="What would raise each score" data-testid="next-steps">
+          <h3>What would raise each score</h3>
+          <ul>
+            {report.next_steps.map((n) => (
+              <li key={n.criterion}>
+                <strong>{n.title}</strong> (now {n.current_score} of 3): to reach {n.next_score}, {n.to_reach_next.charAt(0).toLowerCase() + n.to_reach_next.slice(1)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {report.recording_conditions && <ConditionsCard c={report.recording_conditions} onSeek={onSeek} />}
+      {report.speech_cues && <CuesCard cues={report.speech_cues} onSeek={onSeek} />}
 
       <details className="card extras">
         <summary>Context and review notes</summary>

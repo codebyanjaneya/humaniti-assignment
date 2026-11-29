@@ -113,3 +113,6 @@ video { width: 100%; border-radius: 8px; background: #000; max-height: 260px; }
 .sampling-note { background: var(--warn-bg); border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 8px; padding: 10px 14px; margin: 12px 0 0; max-width: 68ch; }
 .sampling-note p { margin: 0 0 8px; } .sampling-ranges { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 !important; }
 .coverage-flag { margin: 6px 0 0; font-weight: 600; color: var(--warn); max-width: 34ch; }
+.confidence { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 8px; max-width: 68ch; }
+.confidence p { margin: 0 0 6px; } .confidence ul { margin: 0; padding-left: 18px; font-size: 0.9rem; }
+.conf-moderate { border-left-color: var(--border); }

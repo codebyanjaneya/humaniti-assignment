@@ -390,4 +390,26 @@ class EnvLoader(unittest.TestCase):
     def test_missing_file_is_fine(self):
         E.load_env_file("/nonexistent/.env")
 
+class ReportExtras(unittest.TestCase):
+    """The new blocks sit beside the rating: present, structured, and never able to change the rating."""
+    def test_report_has_confidence_cues_next_steps(self):
+        rep = run(good())
+        self.assertIn(rep["confidence"]["level"], ("low", "moderate"))
+        self.assertNotEqual(rep["confidence"]["level"], "high")
+        self.assertEqual(len(rep["confidence"]["limits"]), 2)
+        self.assertIn("greeting", rep["speech_cues"])
+        self.assertIsInstance(rep["next_steps"], list)
+        for n in rep["next_steps"]:
+            self.assertLess(n["current_score"], 3)
+        self.assertIsNone(rep["recording_conditions"])        # no audio measurements in a saved transcript
+
+    def test_audio_block_is_passed_through_and_does_not_change_rating(self):
+        import audio_signals as S
+        base = run(good())
+        tr = dict(TR, audio=S.conditions(TR["segments"], None, TR.get("duration_s")))
+        rep = run_tr(good(), tr)
+        self.assertEqual((rep["rating"], rep["mean_score"]), (base["rating"], base["mean_score"]))
+        self.assertIn("speech_share", rep["recording_conditions"])
+
+
 if __name__ == "__main__": unittest.main(verbosity=2)

@@ -73,6 +73,19 @@ def max_volume_db(wav: Path) -> float | None:
     return float(m.group(1)) if m else None
 
 
+def rms_levels(wav: Path, window_s: float = 0.5, rate: int = 16000) -> list[float] | None:
+    """Loudness (RMS dB) per `window_s` window, for the recording-conditions block. None if FFmpeg cannot measure it."""
+    n = int(rate * window_s)
+    r = _run(["ffmpeg", "-v", "error", "-i", str(wav), "-vn", "-ac", "1", "-ar", str(rate), "-af",
+              f"asetnsamples=n={n}:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-",
+              "-f", "null", "-"])
+    if r.returncode != 0:
+        return None
+    from audio_signals import parse_rms
+    levels = parse_rms(r.stdout, window_s)
+    return levels or None
+
+
 _MODEL_CACHE: dict = {}
 
 
