@@ -4,14 +4,18 @@ An app for the Humaniti AI build challenge. A reviewer uploads an online class r
 
 > **Live demo:** https://humaniti-assignment.web.app/ . The page is static, on **Firebase Hosting**; it calls the API on an **AWS EC2** server (Docker image from `Dockerfile.cloud` behind Caddy with HTTPS). The API uses **Deepgram** for transcription and **Anthropic `claude-sonnet-5-5`** for scoring, so whole classes are scored without sampling. An earlier Render deployment (Groq scoring with sampling for long recordings) is kept as a backup: https://humaniti-assignment.onrender.com/ .
 >
-> **Status.** **Hosted smoke tests** (Firebase page, AWS API, Anthropic scorer, rubric 0.4) used synthetic recordings of 44 seconds, 10 minutes 20 seconds and 45 minutes, plus a 154 MB upload: valid reports and working timestamp seek (the 45-minute lesson was scored whole and rated Good 2.25; very long transcripts occasionally need the **Try scoring again** button). On the Groq-scored Render backup, a recording too long for Groq's per-minute token limit is scored from **sampled portions** (the opening, the ending and evenly spaced windows) and the report says how much was reviewed (27% in the 45-minute test). **Separate local holdout results** (same model as the hosted app, Anthropic Sonnet, but a newer rubric that is not deployed, on a small approved sample of organiser recordings that never touched the public demo): exact label agreement was **1 of 3**, and both misses were one band too high, so **the app tends to overrate real classes**. Real Poor is unverified. Groq's account limit (8,000 tokens per minute) leaves little headroom, so the cloud image caps Groq's reasoning and output (see below). The hosted app has **not** been validated on real classes. The rubric and rating thresholds are **provisional** (see [Testing status and limits](#testing-status-and-limits)).
+> **Status.** **Hosted smoke tests** (Firebase page, AWS API, Anthropic scorer, rubric 0.4) used synthetic recordings of 44 seconds, 10 minutes 20 seconds and 45 minutes, plus a 154 MB upload: valid reports and working timestamp seek (the 45-minute lesson was scored whole and rated Good 2.25 in one run and Excellent 2.75 in a later run of the same file, so a band can move between runs; very long transcripts occasionally need the **Try scoring again** button). On the Groq-scored Render backup, a recording too long for Groq's per-minute token limit is scored from **sampled portions** (the opening, the ending and evenly spaced windows) and the report says how much was reviewed (27% in the 45-minute test). **Separate local holdout results** (same model as the hosted app, Anthropic Sonnet, but a newer rubric that is not deployed, on a small approved sample of organiser recordings that never touched the public demo): exact label agreement was **1 of 3**, and both misses were one band too high, so **the app tends to overrate real classes**. Real Poor is unverified. Groq's account limit (8,000 tokens per minute) leaves little headroom, so the cloud image caps Groq's reasoning and output (see below). The hosted app has **not** been validated on real classes. The rubric and rating thresholds are **provisional** (see [Testing status and limits](#testing-status-and-limits)).
 
 ## What it does
 
 1. **Upload** a video or audio recording in the browser.
 2. **Transcribe** it. In the full image the default is local `faster-whisper` (model `small`) after FFmpeg audio extraction, and an optional cloud backend (Deepgram) is **off unless the server enables it**. The **cloud-only image** uses FFmpeg and Deepgram `nova-3` only, with no local model.
-3. **Assess** the transcript with one call to a scoring model against four provisional criteria. The cloud-only image defaults to **Anthropic `claude-sonnet-5-5`** (verified locally, see below); Groq is selectable with `SCORER=groq` and is the default outside that image. **The live demo runs with `SCORER=groq`** (the cloud image sets `GROQ_REASONING_EFFORT=low` and `GROQ_MAX_COMPLETION_TOKENS=3000`; both are optional and unset elsewhere), set in Render's environment, because Anthropic scoring on Render returned HTTP 401 for the stored key (cause not established; the same code and key work locally). Both providers stay in the codebase.
-4. **Report**: an overall rating, four criterion results, and evidence you can check.
+3. **Assess** the transcript with one call to a scoring model against four provisional criteria. The cloud-only image defaults to **Anthropic `claude-sonnet-5-5`** (verified locally, see below); Groq is selectable with `SCORER=groq` and is the default outside that image. **The live demo (AWS API) uses Anthropic**; the earlier Render backup runs `SCORER=groq` with sampling (Anthropic scoring there returned HTTP 401 for the stored key, cause not established). Both providers stay in the codebase. The optional Groq settings `GROQ_REASONING_EFFORT` and `GROQ_MAX_COMPLETION_TOKENS` are set in the cloud image and unset elsewhere.
+4. **Report**: an overall rating, four criterion results, and evidence you can check (quoted excerpts with timestamps that seek the preview). Beside the rating, and **never changing it**, the report also shows:
+   - **Confidence** in the band (`low` or `moderate`, never `high`), with the reasons (sampled, an unscored criterion, a mean near a band boundary, a short recording, low speech-recognition confidence) and the standing limits.
+   - **Recording conditions** measured from the audio and transcript: share of time with speech, long silences, overlapping speech, speech pace, speech-recognition confidence and the background level between turns. These describe the recording, not the teaching: a silence may be learners working, and a quiet or noisy recording says nothing about teaching quality.
+   - **Spoken cues** (keyword matches with timestamps): greeting, farewell, recap, homework, next class. Context only.
+   - **What would raise each score**: the rubric's own description of the next level for each criterion below 3.
 
 Processing runs as a bounded background job (one worker, two waiting slots); the page polls its status and shows the real stages: uploading, transcribing, assessing.
 
@@ -135,12 +139,16 @@ python tests/test_server.py       # API, job queue, cleanup, backend switch (stu
 python tests/test_deepgram.py     # Deepgram conversion and errors (mocked HTTP; FFmpeg generates a tone)
 python tests/test_anthropic.py    # Anthropic provider and provider-aware configuration (stubbed client)
 python tests/test_envfile.py       # Render Secret File fallback (fake values only)
+python tests/test_sampling.py     # token-budgeted sampling for small-limit providers
+python tests/test_assessment.py   # recording conditions, spoken cues, confidence, next steps
 cd frontend && npm run build      # strict TypeScript and the production bundle
 ```
 
-178 tests pass. They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
+198 tests pass when each module is run on its own. (`python -m unittest discover` run on a machine that has a real `.env` file shows 4 environment-file tests failing, because the file's keys leak between modules; each passes alone.) They use stubbed or saved responses and make no network calls. `scripts/` holds the helpers used for the synthetic checks (`make_synthetic.py` needs macOS `say`).
 
 ## Testing status and limits
+
+**Diagnosis of the overrating (honest summary).** On the 8 real, labelled classes available to me (Excellent, Good, Average, Weak and Quality-issue, from the organiser's sheet), the speech-based scores were nearly constant (mostly 2, 3, 3, 2 or 3 across the four criteria, a mean of 2.5 to 2.75 and so Excellent) and did not order by label. The organiser's own feedback attributes the labels mostly to things a transcript cannot show: background and camera, energetic and pleasant tone, rapport and introductions, and homework. Moving the band thresholds could not separate them, so I did not tune them (that would fit noise). I left rubric 0.4 and its thresholds unchanged and added the confidence, recording-condition and cue blocks above instead. The app should be read as a speech-only estimate that tends to rate real classes too high; it has not been validated, and no real Poor class was available.
 
 | Area | Status |
 |---|---|
@@ -177,7 +185,8 @@ Local Whisper needs roughly 0.8–1.3 GiB for the tested clips. A linear extrapo
 ## Project layout
 
 ```
-app/        transcription (FFmpeg, faster-whisper, optional Deepgram), rubric, evaluator
+app/        transcription (FFmpeg, faster-whisper, optional Deepgram), rubric, evaluator, sampling,
+            audio_signals.py (recording conditions), assessment.py (confidence, spoken cues, next steps)
 server/     FastAPI app and the bounded job manager
 frontend/   React + TypeScript + Vite UI
 tests/      unit and API tests (with small synthetic fixtures)
