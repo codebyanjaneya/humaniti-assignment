@@ -2,9 +2,9 @@
 
 An app for the Humaniti AI build challenge. A reviewer uploads an online class recording and gets one rating (**Poor, Average, Good or Excellent**) with specific observations, each shown next to the exact transcript excerpt it relies on, with timestamp buttons that jump to that moment in a local preview.
 
-> **Live demo:** https://humaniti-assignment.onrender.com/ (Render Free; it spins down when idle, so the first request after a pause can be slow). The demo uses **Deepgram** for transcription and **Groq** (`openai/gpt-oss-120b`) for scoring.
+> **Live demo:** https://humaniti-7872c.web.app/ . The page is static, on **Firebase Hosting**; it calls the API on an **AWS EC2** server (Docker image from `Dockerfile.cloud` behind Caddy with HTTPS). The API uses **Deepgram** for transcription and **Anthropic `claude-sonnet-5-5`** for scoring, so whole classes are scored without sampling. An earlier Render deployment (Groq scoring with sampling for long recordings) is kept as a backup: https://humaniti-assignment.onrender.com/ .
 >
-> **Status.** **Hosted smoke tests** (this live demo: Groq, rubric 0.4) used synthetic recordings of 44 seconds, 10 minutes 20 seconds and 45 minutes: valid reports, timestamp seek works. **A recording too long for Groq's per-minute token limit is scored from sampled portions** (the opening, the ending and evenly spaced windows): the report says how much was reviewed (27% in the 45-minute test) and says so next to the rating. **Separate local holdout results** (not the hosted setup: Anthropic Sonnet with a newer rubric that is not deployed, on a small approved sample of organiser recordings that never touched the public demo): exact label agreement was **1 of 3**, and both misses were one band too high, so **the app tends to overrate real classes**. Real Poor is unverified. Groq's account limit (8,000 tokens per minute) leaves little headroom, so the cloud image caps Groq's reasoning and output (see below). The hosted demo has **not** been validated on real classes. The rubric and rating thresholds are **provisional** (see [Testing status and limits](#testing-status-and-limits)).
+> **Status.** **Hosted smoke tests** (Firebase page, AWS API, Anthropic scorer, rubric 0.4) used synthetic recordings of 44 seconds, 10 minutes 20 seconds and 45 minutes, plus a 154 MB upload: valid reports and working timestamp seek (the 45-minute lesson was scored whole and rated Good 2.25; very long transcripts occasionally need the **Try scoring again** button). On the Groq-scored Render backup, a recording too long for Groq's per-minute token limit is scored from **sampled portions** (the opening, the ending and evenly spaced windows) and the report says how much was reviewed (27% in the 45-minute test). **Separate local holdout results** (same model as the hosted app, Anthropic Sonnet, but a newer rubric that is not deployed, on a small approved sample of organiser recordings that never touched the public demo): exact label agreement was **1 of 3**, and both misses were one band too high, so **the app tends to overrate real classes**. Real Poor is unverified. Groq's account limit (8,000 tokens per minute) leaves little headroom, so the cloud image caps Groq's reasoning and output (see below). The hosted app has **not** been validated on real classes. The rubric and rating thresholds are **provisional** (see [Testing status and limits](#testing-status-and-limits)).
 
 ## What it does
 
@@ -59,6 +59,12 @@ Four criteria, each scored **0–3** from observable anchors, or marked **insuff
 - In the **cloud-only image the recording's audio is always sent to Deepgram**, and the transcript text to the scoring provider (Anthropic by default there; Groq with `SCORER=groq`).
 - Optional Deepgram transcription **sends the recording's audio to Deepgram**. It is off by default.
 - Do not commit recordings, transcripts or credentials. Organiser material must only be processed with services the organiser has permitted; organiser recordings were evaluated only locally, with services the organiser approved (Deepgram and Anthropic), and never through the public demo. None are in this repository.
+
+## Hosting layout (how the live demo is wired)
+
+- **API:** the `Dockerfile.cloud` image on an AWS EC2 instance, `docker run --env-file` with the keys, behind Caddy (HTTPS). Upload limit `MAX_UPLOAD_MB` (350 on the demo).
+- **Frontend:** `cd frontend && VITE_API_BASE=https://<api-host> npm run build`, then `firebase deploy --only hosting` (`frontend/firebase.json`). With `VITE_API_BASE` empty the API serves the page itself (same origin), which is how the Docker and Render setups work.
+- **Cross-origin:** the browser calls the API from the Firebase address, so the API must allow that one origin: either `CORS_ORIGINS=https://<site>.web.app` (built into the server, tested) or an equivalent rule in the reverse proxy (including the preflight `OPTIONS` request the upload sends).
 
 ## Run locally
 
