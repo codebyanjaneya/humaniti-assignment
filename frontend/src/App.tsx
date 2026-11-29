@@ -4,7 +4,7 @@ import ErrorPanel from "./components/ErrorPanel";
 import ReportView, { RatingBand } from "./components/ReportView";
 import StageList, { type Phase } from "./components/StageList";
 import type { ApiErrorBody, JobStatus, Report, Transcriber } from "./types";
-import { formatSize } from "./util";
+import { neutral, formatSize } from "./util";
 
 const POLL_MS = 1000;
 const MAX_POLL_FAILURES = 5;
@@ -139,7 +139,7 @@ export default function App() {
         failures = 0;
         if (stopped) return;
         setStageSeconds(st.stage_seconds);
-        if (st.transcription) setUsedTranscription(`${st.transcription.model ?? st.transcription.provider}${st.transcription.device === "cloud" ? " (cloud)" : " (local)"}`);
+        if (st.transcription) setUsedTranscription(st.transcription.device === "cloud" ? "AI-powered cloud transcription" : "local transcription");
         if (st.state === "done" && st.report) {
           setReport(st.report);
           setPhase("done");
@@ -279,7 +279,7 @@ export default function App() {
 
         {!cfg.ready && (
           <p className="error-panel" role="alert" data-testid="not-ready">
-            <strong>This server is not fully set up.</strong> {cfg.missing.join(" and ")} {cfg.missing.length > 1 ? "are" : "is"} not configured. Please contact the administrator.
+            <strong>This server is not fully set up.</strong> {neutral(cfg.missing.join(" and "))} {cfg.missing.length > 1 ? "are" : "is"} not configured. Please contact the administrator.
           </p>
         )}
 
@@ -301,7 +301,7 @@ export default function App() {
                 {cfg.cloudOnly ? (
                   <p className="transcriber-fixed" data-testid="cloud-only-note">
                     <span className="label">Transcription</span>
-                    <strong>Deepgram (cloud).</strong> <span className="hint">The recording's audio is sent to Deepgram for transcription.</span>
+                    <strong>AI-powered transcription.</strong> <span className="hint">The recording's audio is sent to a cloud transcription service.</span>
                   </p>
                 ) : (
                 <fieldset className="transcriber" disabled={running}>
@@ -309,16 +309,16 @@ export default function App() {
                   <label className="radio">
                     <input type="radio" name="transcriber" value="whisper" checked={transcriber === "whisper"} onChange={() => setTranscriber("whisper")} />
                     <span>
-                      <strong>Local (faster-whisper)</strong>
+                      <strong>Local transcription</strong>
                       <span className="hint">The audio stays on this server.</span>
                     </span>
                   </label>
                   <label className={`radio ${cloud.available ? "" : "off"}`}>
                     <input type="radio" name="transcriber" value="deepgram" checked={transcriber === "deepgram"} disabled={!cloud.available} onChange={() => setTranscriber("deepgram")} />
                     <span>
-                      <strong>Deepgram (cloud)</strong>
+                      <strong>AI-powered cloud transcription</strong>
                       <span className="hint">{cloud.available
-                          ? "Faster. The recording's audio is sent to Deepgram."
+                          ? "Faster. The recording's audio is sent to a cloud transcription service."
                           : cloud.enabled
                             ? "Not configured on this server."
                             : "Turned off on this server."}</span>
@@ -327,7 +327,7 @@ export default function App() {
                 </fieldset>
                 )}
                 <button className="btn primary assess" onClick={submit} disabled={!file || running || !cfg.loaded || !cfg.ready}>
-                  {running ? "Assessing…" : "Assess"}
+                  {running ? "Analysing…" : "Assess"}
                 </button>
               </div>
 
@@ -340,6 +340,7 @@ export default function App() {
 
               {(running || phase === "error" || phase === "done") && (
                 <div className="card" aria-live="polite">
+                  {phase !== "error" && <p className="stage-title" data-testid="stage-title">{running ? "Analysing your class recording…" : "Assessment complete"}</p>}
                   <StageList phase={phase} uploadFraction={uploadFraction} stageSeconds={stageSeconds} failedAt={failedAt} />
                 </div>
               )}

@@ -8,7 +8,7 @@ interface Props {
 }
 
 const ORDER = ["uploading", "transcribing", "assessing"] as const;
-const LABEL = { uploading: "Uploading", transcribing: "Transcribing", assessing: "Assessing" } as const;
+const LABEL = { uploading: "Uploading", transcribing: "AI-powered transcription", assessing: "AI assessment" } as const;
 
 export default function StageList({ phase, uploadFraction, stageSeconds, failedAt }: Props) {
   const current = phase === "queued" ? "transcribing" : phase;

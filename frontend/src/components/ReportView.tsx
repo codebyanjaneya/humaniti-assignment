@@ -1,6 +1,6 @@
 import type { Ref } from "react";
 import type { Citation, Cue, CriterionResult, Observation, Report } from "../types";
-import { formatTime } from "../util";
+import { formatTime, neutral } from "../util";
 
 interface Props {
   report: Report;
@@ -131,7 +131,7 @@ function CriterionCard({ c, onSeek }: { c: CriterionResult; onSeek: (s: number) 
           </p>
         )}
         <p className="rationale prose">
-          <span className="label">Scoring model's reasoning</span> {c.rationale}
+          <span className="label">Assessment engine's reasoning</span> {c.rationale}
         </p>
       </details>
     </article>
@@ -145,7 +145,7 @@ function SamplingNotice({ sampling, onSeek }: { sampling: NonNullable<Report["sa
   return (
     <div className="sampling-note" role="note" data-testid="sampling-note">
       <p>
-        <strong>Scored from parts of this recording.</strong> To fit the scoring service's limit, only{" "}
+        <strong>Scored from parts of this recording.</strong> To fit the assessment engine's limit, only{" "}
         {formatTime(sampling.reviewed_seconds ?? 0)} of {formatTime(sampling.total_seconds ?? 0)}
         {pct !== null ? ` (${pct}%)` : ""} was reviewed, in {ranges.length} part{ranges.length === 1 ? "" : "s"}. Every observation cites one of
         these parts; nothing outside them was assessed, so the rating describes the reviewed parts only. Times below are positions in the full recording.
@@ -187,7 +187,7 @@ export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { repor
         </div>
         <div className="rating-body">
           <p className="summary prose">
-            <span className="label">Summary written by the scoring model</span> {report.summary}
+            <span className="label">Summary written by the AI assessment engine</span> {report.summary}
           </p>
           {report.sampling?.sampled && <SamplingNotice sampling={report.sampling} onSeek={onSeek} />}
           <p className="speech-note" role="note">
@@ -209,7 +209,7 @@ export function RatingBand({ report, transcribedWith, bandRef, onSeek }: { repor
           )}
           {transcribedWith && (
             <p className="hint" data-testid="transcribed-with">
-              Transcribed with {transcribedWith}.
+              Transcription: {transcribedWith}.
             </p>
           )}
         </div>
@@ -367,13 +367,13 @@ export default function ReportView({ report, onSeek }: Props) {
             <h4>Review notes</h4>
             <ul>
               {report.warnings.map((w) => (
-                <li key={w}>{w}</li>
+                <li key={w}>{neutral(w)}</li>
               ))}
             </ul>
           </>
         )}
         {report.scoring?.corrected && (
-          <p className="hint">The first scoring attempt failed validation, so a single corrected attempt was used.</p>
+          <p className="hint">The first assessment attempt failed validation, so a single corrected attempt was used.</p>
         )}
       </details>
     </section>

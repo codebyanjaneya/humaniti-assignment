@@ -1,4 +1,5 @@
 import type { ApiErrorBody } from "../types";
+import { neutral } from "../util";
 
 const TITLES: Record<string, string> = {
   unreadable_media: "This file can't be read",
@@ -12,10 +13,10 @@ const TITLES: Record<string, string> = {
   file_too_large: "This recording is too large",
   insufficient_transcript: "Not enough speech to rate",
   insufficient_evidence: "Not enough evidence for a rating",
-  scorer_not_configured: "Scoring is not available",
-  scoring_timeout: "Scoring took too long",
-  scoring_failed_after_correction: "Scoring did not produce a valid report",
-  scorer_failed: "The scoring service failed",
+  scorer_not_configured: "Assessment is not available",
+  scoring_timeout: "The assessment took too long",
+  scoring_failed_after_correction: "The assessment did not produce a valid report",
+  scorer_failed: "The assessment engine failed",
   server_busy: "The server is busy",
   network: "Connection problem",
   not_found: "This review has expired",
@@ -43,11 +44,11 @@ export default function ErrorPanel({ error, canRetryScoring, canResubmit, onRetr
   return (
     <div className="error-panel" role="alert">
       <h2>{title}</h2>
-      <p>{error.message}</p>
+      <p>{neutral(error.message)}</p>
       <div className="actions">
         {canRetryScoring && (
           <button className="btn primary" onClick={onRetryScoring}>
-            Try scoring again
+            Try the assessment again
           </button>
         )}
         {!canRetryScoring && canResubmit && error.retryable && (
