@@ -10,6 +10,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Base URL of the API when the frontend is hosted separately (set VITE_API_BASE at build time). Empty = same origin. */
+const API = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "").replace(/\/+$/, "");
+
 const NETWORK: ApiErrorBody = {
   code: "network",
   message: "Could not reach the server. Check your connection and try again.",
@@ -33,7 +36,7 @@ function parseError(text: string, status: number): ApiError {
 export function uploadRecording(file: File, transcriber: Transcriber, onProgress: (fraction: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/reviews");
+    xhr.open("POST", `${API}/api/reviews`);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total);
     };
@@ -65,7 +68,7 @@ async function json<T>(res: Response): Promise<T> {
 
 export async function getReview(id: string): Promise<JobStatus> {
   try {
-    return await json<JobStatus>(await fetch(`/api/reviews/${id}`));
+    return await json<JobStatus>(await fetch(`${API}/api/reviews/${id}`));
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(NETWORK, 0);
@@ -74,7 +77,7 @@ export async function getReview(id: string): Promise<JobStatus> {
 
 export async function retryReview(id: string): Promise<void> {
   try {
-    await json<{ id: string }>(await fetch(`/api/reviews/${id}/retry`, { method: "POST" }));
+    await json<{ id: string }>(await fetch(`${API}/api/reviews/${id}/retry`, { method: "POST" }));
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(NETWORK, 0);
@@ -95,7 +98,7 @@ export interface Health {
 
 export async function getHealth(): Promise<Health | null> {
   try {
-    return await json(await fetch("/api/health"));
+    return await json(await fetch(`${API}/api/health`));
   } catch {
     return null;
   }

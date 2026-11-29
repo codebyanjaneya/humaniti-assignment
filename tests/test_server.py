@@ -231,4 +231,48 @@ class CloudOnly(Base):
 
 
 import unittest.mock
+
+
+class Cors(unittest.TestCase):
+    """A separately hosted frontend (Firebase Hosting) may call the API only when its exact origin is configured."""
+    def app_with(self, value):
+        from fastapi import FastAPI
+        a = FastAPI()
+        @a.get("/api/health")
+        def h(): return {"ok": True}
+        env = dict(os.environ); env.pop("CORS_ORIGINS", None)
+        if value is not None: env["CORS_ORIGINS"] = value
+        with unittest.mock.patch.dict(os.environ, env, clear=True), unittest.mock.patch("server.main.load_env_file"):
+            origins = M._install_cors(a)
+        return a, origins
+
+    def test_off_by_default(self):
+        a, origins = self.app_with(None)
+        self.assertEqual(origins, [])
+        r = TestClient(a).get("/api/health", headers={"Origin": "https://x.web.app"})
+        self.assertNotIn("access-control-allow-origin", r.headers)
+
+    def test_a_configured_origin_is_allowed_and_others_are_not(self):
+        a, origins = self.app_with("https://demo.web.app/, https://demo.firebaseapp.com")
+        self.assertEqual(origins, ["https://demo.web.app", "https://demo.firebaseapp.com"])      # trailing slash removed
+        c = TestClient(a)
+        ok = c.get("/api/health", headers={"Origin": "https://demo.web.app"})
+        self.assertEqual(ok.headers.get("access-control-allow-origin"), "https://demo.web.app")
+        self.assertNotIn("access-control-allow-credentials", ok.headers)
+        bad = c.get("/api/health", headers={"Origin": "https://evil.example"})
+        self.assertNotIn("access-control-allow-origin", bad.headers)
+
+    def test_preflight_for_the_upload_and_polling_calls(self):
+        a, _ = self.app_with("https://demo.web.app")
+        r = TestClient(a).options("/api/reviews", headers={"Origin": "https://demo.web.app", "Access-Control-Request-Method": "POST",
+                                                           "Access-Control-Request-Headers": "content-type"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("POST", r.headers.get("access-control-allow-methods", ""))
+
+    def test_wildcard_is_ignored(self):
+        a, origins = self.app_with("*")
+        self.assertEqual(origins, [])
+        self.assertNotIn("access-control-allow-origin", TestClient(a).get("/api/health", headers={"Origin": "https://x.web.app"}).headers)
+
+
 if __name__ == "__main__": unittest.main(verbosity=2)

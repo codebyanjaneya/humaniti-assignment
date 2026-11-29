@@ -112,6 +112,21 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Class quality review", lifespan=lifespan)
 
 
+def _install_cors(application: FastAPI) -> list[str]:
+    """Allow a separately hosted frontend (for example Firebase Hosting) to call this API from the browser.
+    Off unless CORS_ORIGINS is set (comma-separated exact origins); no credentials, no wildcard."""
+    load_env_file()
+    origins = [o.strip().rstrip("/") for o in (os.environ.get("CORS_ORIGINS") or "").split(",") if o.strip() and o.strip() != "*"]
+    if origins:
+        from fastapi.middleware.cors import CORSMiddleware
+        application.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
+                                   allow_headers=["*"], allow_credentials=False, max_age=600)
+    return origins
+
+
+_install_cors(app)
+
+
 @app.get("/api/health")
 def health():
     E.load_env_file()
